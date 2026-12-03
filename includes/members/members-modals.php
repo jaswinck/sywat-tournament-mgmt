@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member & Board Management Portal Modals
  * Path: includes/members/members-modals.php
- * Description: Renders modal overlay templates for quick member account creation, household profile updates, dependent management, Gender and Pro selection, board position assignments with single-action automated role binding compatibility, batch spreadsheet upload, 2-step audit preview overlays, protected test data purge overlays, live unassigned archer autocomplete search fields, dynamic target Head of Household autocomplete search fields, in-form governance card standalone account conversion drawer with standardized button weight, bold compact metadata subtext typography, administrator-gated system role grids and 4-column district-specific board position assignment grids, and native button controls for client-side modal state management.
- * Compliance: Zero inline styles, zero embedded scripts. JS logic isolated to assets/js/sywat-members.js. Delegates bulk database pre-fetching to members-data.php.
+ * Description: Renders modal overlay templates for quick member account creation, household profile updates, dependent management, Gender and Pro selection, board position assignments with single-action automated role binding compatibility, batch spreadsheet upload, 2-step audit preview overlays, protected test data purge overlays, live unassigned archer autocomplete search fields, dynamic target Head of Household autocomplete search fields, in-form governance card standalone account conversion drawer with standardized button weight, bold compact metadata subtext typography, Roles Manager capability-gated system role grids (with administrator privilege-escalation protection) and 4-column district-specific board position assignment grids, and native button controls for client-side modal state management.
+ * Compliance: Zero inline styles, zero embedded scripts. JS logic isolated to assets/js/sywat-members.js. Delegates bulk database pre-fetching to members-data.php. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 6.1.2
+ * Version: 6.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -35,10 +35,16 @@ function sywat_members_render_modals( $data ) {
     $editable_roles = $wp_roles ? $wp_roles->roles : array();
 
     $board_officer_roles = array(
-        'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary', 
-        'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster', 
+        'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary',
+        'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster',
         'tfaa_tournament_director', 'tfaa_field_governor'
     );
+
+    // Roles Manager capability checks (with administrator fallback & privilege-escalation guard)
+    $is_wp_admin      = current_user_can( 'administrator' );
+    $can_assign_roles = function_exists( 'sywat_can_assign_member_roles' )
+        ? sywat_can_assign_member_roles()
+        : $is_wp_admin;
 
     // Primary User Data Unpacking (if active)
     $e_phone      = $edit_user_obj ? get_user_meta( $edit_user_obj->ID, 'sywat_phone', true ) : '';
@@ -164,49 +170,52 @@ function sywat_members_render_modals( $data ) {
                         </div>
                     </div>
 
-                    <!-- ASSIGNED SYSTEM ROLES GRID -->
-                    <div class="sywat-field-group sywat-mt-4">
-                        <label>Assigned System Access Role(s) *</label>
-                        <div class="sywat-meta-subtext sywat-mb-2">Note: Select base system login capabilities for this account.</div>
-                        <div class="sywat-form-grid-4 sywat-role-grid">
-                            <?php foreach ( $editable_roles as $r_key => $r_details ): ?>
-                                <?php 
-                                    $r_clean = strtolower( $r_key );
-                                    if ( in_array( $r_clean, $excluded_roles, true ) || in_array( $r_clean, $board_officer_roles, true ) ) continue; 
-                                ?>
-                                <label class="sywat-checkbox-label">
-                                    <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( $r_key, 'tfaa_member' ); ?> onchange="sywatToggleShopVisibility('sywat_add_member_form', 'sywat_add_shop_container')">
-                                    <?php echo esc_html( $r_details['name'] ); ?>
-                                </label>
-                            <?php endforeach; ?>
+                    <?php if ( $can_assign_roles ): ?>
+                        <!-- ASSIGNED SYSTEM ROLES GRID -->
+                        <div class="sywat-field-group sywat-mt-4">
+                            <label>Assigned System Access Role(s) *</label>
+                            <div class="sywat-meta-subtext sywat-mb-2">Note: Select base system login capabilities for this account.</div>
+                            <div class="sywat-form-grid-4 sywat-role-grid">
+                                <?php foreach ( $editable_roles as $r_key => $r_details ): ?>
+                                    <?php
+                                        $r_clean = strtolower( $r_key );
+                                        if ( in_array( $r_clean, $excluded_roles, true ) || in_array( $r_clean, $board_officer_roles, true ) ) continue;
+                                        if ( ! $is_wp_admin && $r_clean === 'administrator' ) continue;
+                                    ?>
+                                    <label class="sywat-checkbox-label">
+                                        <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( $r_key, 'tfaa_member' ); ?> onchange="sywatToggleShopVisibility('sywat_add_member_form', 'sywat_add_shop_container')">
+                                        <?php echo esc_html( $r_details['name'] ); ?>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
                         </div>
-                    </div>
 
-                    <!-- ASSIGNED BOARD POSITIONS GRID -->
-                    <div class="sywat-field-group sywat-mt-3">
-                        <label>Assigned Board Position(s)</label>
-                        <div class="sywat-meta-subtext sywat-mb-2">Note: Select official TFAA Board of Directors position(s) if applicable.</div>
-                        <div class="sywat-form-grid-4 sywat-role-grid">
-                            <?php foreach ( $all_board_positions as $pos_key => $pos_title ): ?>
-                                <label class="sywat-checkbox-label">
-                                    <input type="checkbox" name="board_positions[]" value="<?php echo esc_attr( $pos_key ); ?>">
-                                    <?php echo esc_html( $pos_title ); ?>
-                                </label>
-                            <?php endforeach; ?>
+                        <!-- ASSIGNED BOARD POSITIONS GRID -->
+                        <div class="sywat-field-group sywat-mt-3">
+                            <label>Assigned Board Position(s)</label>
+                            <div class="sywat-meta-subtext sywat-mb-2">Note: Select official TFAA Board of Directors position(s) if applicable.</div>
+                            <div class="sywat-form-grid-4 sywat-role-grid">
+                                <?php foreach ( $all_board_positions as $pos_key => $pos_title ): ?>
+                                    <label class="sywat-checkbox-label">
+                                        <input type="checkbox" name="board_positions[]" value="<?php echo esc_attr( $pos_key ); ?>">
+                                        <?php echo esc_html( $pos_title ); ?>
+                                    </label>
+                                <?php endforeach; ?>
+                            </div>
                         </div>
-                    </div>
 
-                    <div id="sywat_add_shop_container" class="sywat-field-group sywat-mt-3 sywat-hidden">
-                        <label>Assigned Host Shop / Club</label>
-                        <select name="sywat_shop_id">
-                            <option value="" selected>-- None / Unassigned --</option>
-                            <?php foreach ( $all_shops as $s_id => $s_item ): ?>
-                                <option value="<?php echo esc_attr( $s_id ); ?>">
-                                    <?php echo esc_html( isset( $s_item['name'] ) ? $s_item['name'] : $s_id ); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
+                        <div id="sywat_add_shop_container" class="sywat-field-group sywat-mt-3 sywat-hidden">
+                            <label>Assigned Host Shop / Club</label>
+                            <select name="sywat_shop_id">
+                                <option value="" selected>-- None / Unassigned --</option>
+                                <?php foreach ( $all_shops as $s_id => $s_item ): ?>
+                                    <option value="<?php echo esc_attr( $s_id ); ?>">
+                                        <?php echo esc_html( isset( $s_item['name'] ) ? $s_item['name'] : $s_id ); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    <?php endif; ?>
 
                     <div class="sywat-form-grid-2 sywat-mt-3">
                         <div class="sywat-field-group">
@@ -241,7 +250,7 @@ function sywat_members_render_modals( $data ) {
 
     <!-- MODAL 2: EDIT HEAD OF HOUSEHOLD PRIMARY PROFILE -->
     <?php if ( $edit_user_obj ): ?>
-        <?php 
+        <?php
             $cur_positions = get_user_meta( $edit_user_obj->ID, 'sywat_board_positions', true );
             if ( ! is_array( $cur_positions ) ) $cur_positions = array();
         ?>
@@ -351,16 +360,17 @@ function sywat_members_render_modals( $data ) {
                             </div>
                         </div>
 
-                        <?php if ( current_user_can( 'administrator' ) ): ?>
+                        <?php if ( $can_assign_roles ): ?>
                             <!-- ASSIGNED SYSTEM ROLES GRID -->
                             <div class="sywat-field-group sywat-mt-4">
                                 <label>Assigned System Access Role(s) *</label>
                                 <div class="sywat-meta-subtext sywat-mb-2">Note: Select base system login capabilities for this account.</div>
                                 <div class="sywat-form-grid-4 sywat-role-grid">
                                     <?php foreach ( $editable_roles as $r_key => $r_details ): ?>
-                                        <?php 
+                                        <?php
                                             $r_clean = strtolower( $r_key );
-                                            if ( in_array( $r_clean, $excluded_roles, true ) || in_array( $r_clean, $board_officer_roles, true ) ) continue; 
+                                            if ( in_array( $r_clean, $excluded_roles, true ) || in_array( $r_clean, $board_officer_roles, true ) ) continue;
+                                            if ( ! $is_wp_admin && $r_clean === 'administrator' ) continue;
                                         ?>
                                         <label class="sywat-checkbox-label">
                                             <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( in_array( $r_key, $c_roles, true ), true ); ?> onchange="sywatToggleShopVisibility('sywat_edit_primary_form', 'sywat_edit_primary_shop_container')">
@@ -559,7 +569,7 @@ function sywat_members_render_modals( $data ) {
     <!-- MODAL 4: EDIT FAMILY SUB-PROFILE & STANDALONE ACCOUNT CONVERSION -->
     <div class="sywat-modal-backdrop <?php echo $open_edit_dependent_modal ? 'active' : ''; ?>" id="sywat_edit_dependent_modal">
         <?php if ( $edit_user_obj && $edit_dep_subprofile ): ?>
-            <?php 
+            <?php
                 $d_fname   = isset( $edit_dep_subprofile['first_name'] ) ? $edit_dep_subprofile['first_name'] : '';
                 $d_lname   = isset( $edit_dep_subprofile['last_name'] ) ? $edit_dep_subprofile['last_name'] : '';
                 $d_email   = isset( $edit_dep_subprofile['email'] ) ? $edit_dep_subprofile['email'] : '';
@@ -578,6 +588,7 @@ function sywat_members_render_modals( $data ) {
                 $d_zip     = isset( $edit_dep_subprofile['zip'] ) ? $edit_dep_subprofile['zip'] : '';
                 $d_age_div = ! empty( $d_dob ) && function_exists( 'sywat_get_eligible_age_division' ) ? sywat_get_eligible_age_division( $d_dob ) : 'Adult';
                 $d_name    = trim( $d_fname . ' ' . $d_lname );
+
                 $parent_edit_url = '?tab=members&view=edit_member&edit_member_id=' . intval( $edit_user_obj->ID );
             ?>
             <div class="sywat-modal-content sywat-modal-lg">
@@ -759,10 +770,7 @@ function sywat_members_render_modals( $data ) {
                         <label>Select Member *</label>
                         <select name="board_user_id" required>
                             <option value="">-- Choose Member from Directory --</option>
-                            <?php 
-                                foreach ( $all_members as $m_item ): 
-                                    if ( ! $m_item instanceof WP_User ) continue;
-                            ?>
+                            <?php foreach ( $all_members as $m_item ): if ( ! $m_item instanceof WP_User ) continue; ?>
                                 <option value="<?php echo intval( $m_item->ID ); ?>">
                                     <?php echo esc_html( $m_item->display_name ); ?> (<?php echo esc_html( $m_item->user_email ); ?>)
                                 </option>
@@ -794,7 +802,7 @@ function sywat_members_render_modals( $data ) {
     <!-- MODAL 6: EDIT BOARD MEMBER POSITIONS MODAL -->
     <div class="sywat-modal-backdrop <?php echo $open_edit_board_modal ? 'active' : ''; ?>" id="sywat_edit_board_modal">
         <?php if ( $edit_board_user_obj ): ?>
-            <?php 
+            <?php
                 $cur_positions = get_user_meta( $edit_board_user_obj->ID, 'sywat_board_positions', true );
                 if ( ! is_array( $cur_positions ) ) $cur_positions = array();
             ?>
@@ -869,8 +877,8 @@ function sywat_members_render_modals( $data ) {
 
     <!-- MODAL 8: HISTORICAL ARCHERS BATCH IMPORT AUDIT PREVIEW OVERLAY -->
     <?php
-    $preview_data       = isset( $GLOBALS['sywat_import_preview_data'] ) ? $GLOBALS['sywat_import_preview_data'] : null;
-    $open_preview_modal = ( $preview_data !== null );
+        $preview_data       = isset( $GLOBALS['sywat_import_preview_data'] ) ? $GLOBALS['sywat_import_preview_data'] : null;
+        $open_preview_modal = ( $preview_data !== null );
     ?>
     <div class="sywat-modal-backdrop <?php echo $open_preview_modal ? 'active' : ''; ?>" id="sywat_import_preview_modal">
         <?php if ( $preview_data ): ?>
@@ -950,9 +958,8 @@ function sywat_members_render_modals( $data ) {
                             </thead>
                             <tbody>
                                 <?php foreach ( $households as $members ): ?>
-                                    <?php 
+                                    <?php
                                         $head = array_shift( $members );
-                                        
                                         $existing_match = false;
                                         if ( ! empty( $head['nfaa_number'] ) && isset( $existing_nfaa_set[ $head['nfaa_number'] ] ) ) {
                                             $existing_match = true;
@@ -960,7 +967,6 @@ function sywat_members_render_modals( $data ) {
                                         if ( ! $existing_match && ! empty( $head['email'] ) && isset( $existing_email_set[ strtolower( $head['email'] ) ] ) ) {
                                             $existing_match = true;
                                         }
-
                                         $primary_email_disp = ! empty( $head['email'] ) ? $head['email'] : 'unassigned-' . ( ! empty( $head['nfaa_number'] ) ? $head['nfaa_number'] : 'temp' ) . '@system.sywat.local';
                                     ?>
                                     <!-- ROW 1: PRIMARY ACCOUNT HOLDER (HEAD OF HOUSEHOLD) -->
