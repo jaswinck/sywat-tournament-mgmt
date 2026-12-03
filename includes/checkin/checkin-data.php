@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Data Layer
  * Path: includes/checkin/checkin-data.php
- * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Gates legacy option migrations behind a one-time completion flag, excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, queries active-tournament registrations via indexed wp_options prefixes, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership and tournament registration datasets for formatting by includes/checkin/checkin-helpers.php.
+ * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Gates legacy option migrations behind a one-time completion flag, excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, scopes multi-shop tournament visibility via sywat_can_view_all_shops(), queries active-tournament registrations via indexed wp_options prefixes, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership and tournament registration datasets for formatting by includes/checkin/checkin-helpers.php.
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, indexed non-historical option queries, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.1
+ * Version: 7.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -185,9 +185,10 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
 
         $user = wp_get_current_user();
 
-        // Administrative & Desk Control roles
-        $admin_roles  = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor', 'sywat_shop_manager' );
-        $is_admin     = (bool) array_intersect( $admin_roles, (array) $user->roles );
+        // Statewide multi-shop visibility controlled via Roles Manager (view_all_shops)
+        $is_admin = function_exists( 'sywat_can_view_all_shops' )
+            ? sywat_can_view_all_shops()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
         $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : 'shop_ccr';
 
         $all_tournaments = get_option( 'sywat_tournaments_list', array() );
