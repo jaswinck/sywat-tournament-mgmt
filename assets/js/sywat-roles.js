@@ -4,7 +4,7 @@
  * Description: Manages live matrix search filtering, per-role column All/None toggles, WordPress Navigation Menu restriction row toggles, and delegated form confirmation prompts for [sywat_manage_roles].
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, class-based visibility (.sywat-hidden), delegated event listeners, namespaced under window.SYWAT.roles.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 
 (function() {
@@ -211,13 +211,14 @@
             }
         });
 
-        // Delegated form confirmation dialogs
+        // Delegated form confirmation dialogs (stopPropagation prevents duplicate document-level confirm)
         app.addEventListener('submit', function(event) {
             const form = event.target.closest('form[data-sywat-confirm]');
             if (!form) {
                 return;
             }
             const message = form.getAttribute('data-sywat-confirm');
+            event.stopPropagation();
             if (message && !window.confirm(message)) {
                 event.preventDefault();
             }
