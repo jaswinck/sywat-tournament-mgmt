@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member & Board Action Handling & AJAX Batch Engines
  * Path: includes/members/members-actions.php
- * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools, transferring standalone primary accounts or linking unassigned pool archers into household rosters, profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, automated bi-directional board position role-syncing and board role preservation during profile edits (including complete Field Governor district mappings in fallback role map), high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
- * Compliance: Zero visual HTML layout templates. Returns standardized alert notices and sets preview data globals.
+ * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools, transferring standalone primary accounts or linking unassigned pool archers into household rosters, profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, Roles Manager capability-gated role/shop/board mutations with administrator privilege-escalation protection, automated bi-directional board position role-syncing and board role preservation during profile edits, high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
+ * Compliance: Zero visual HTML layout templates. Returns standardized alert notices and sets preview data globals. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 5.2.0
+ * Version: 5.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -109,8 +109,8 @@ if ( ! function_exists( 'sywat_sync_user_board_roles' ) ) {
         if ( ! $user_obj->exists() ) return;
 
         $officer_roles = array(
-            'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary', 
-            'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster', 
+            'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary',
+            'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster',
             'tfaa_tournament_director', 'tfaa_field_governor'
         );
 
@@ -191,6 +191,15 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
         $action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( $_POST['sywat_action'] ) : '';
 
+        // Roles Manager capability checks (with administrator fallback)
+        $is_wp_admin      = current_user_can( 'administrator' );
+        $can_assign_roles = function_exists( 'sywat_can_assign_member_roles' )
+            ? sywat_can_assign_member_roles()
+            : $is_wp_admin;
+        $can_import_reset = function_exists( 'sywat_can_import_reset_members' )
+            ? sywat_can_import_reset_members()
+            : $is_wp_admin;
+
         // TEMPORARY POC HOOK: TFAA GENDER & PRO STATUS RECONCILIATION (Remove Post-POC)
         if ( $action === 'reconcile_tfaa_data' && function_exists( 'sywat_handle_tfaa_reconcile_post' ) ) {
             return sywat_handle_tfaa_reconcile_post();
@@ -198,8 +207,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
         // 0. 2-STEP BATCH HISTORICAL ARCHERS SPREADSHEET IMPORT HANDLER
         if ( $action === 'import_archers_spreadsheet' ) {
-            if ( ! current_user_can( 'administrator' ) ) {
-                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Only administrators can execute batch data imports.</div>';
+            if ( ! $can_import_reset ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to execute batch data imports.</div>';
             }
 
             $import_mode = isset( $_POST['import_mode'] ) ? sanitize_text_field( $_POST['import_mode'] ) : 'preview';
@@ -242,13 +251,17 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
         // 1. SWAP HEAD OF HOUSEHOLD WITH A DEPENDENT SUB-PROFILE
         if ( $action === 'swap_head_of_household' ) {
+            if ( ! $can_assign_roles ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to change Head of Household assignments.</div>';
+            }
+
             $primary_user_id  = isset( $_POST['primary_user_id'] ) ? intval( $_POST['primary_user_id'] ) : 0;
             $target_system_id = isset( $_POST['target_system_id'] ) ? sanitize_text_field( $_POST['target_system_id'] ) : '';
 
             if ( $primary_user_id > 0 && ! empty( $target_system_id ) ) {
                 $primary_user = get_userdata( $primary_user_id );
-                $dep          = function_exists( 'sywat_get_household_dependent_by_system_id' ) 
-                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $target_system_id ) 
+                $dep          = function_exists( 'sywat_get_household_dependent_by_system_id' )
+                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $target_system_id )
                     : null;
 
                 if ( $primary_user && $dep ) {
@@ -305,8 +318,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
         // 2. PURGE TEST MEMBERS (HIGH-PERFORMANCE PROTECTED BULK RESET WITH CACHE & HOOK SUSPENSION)
         if ( $action === 'purge_test_members' ) {
-            if ( ! current_user_can( 'administrator' ) ) {
-                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Only administrators can execute batch data purges.</div>';
+            if ( ! $can_import_reset ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to execute batch data purges.</div>';
             }
 
             require_once ABSPATH . 'wp-admin/includes/user.php';
@@ -402,9 +415,26 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
             $confirm_password = isset( $_POST['confirm_password'] ) ? $_POST['confirm_password'] : '';
             $phone            = sanitize_text_field( $_POST['phone'] );
             $is_nfaa          = ( isset( $_POST['is_nfaa_member'] ) && $_POST['is_nfaa_member'] === 'yes' ) ? 'yes' : 'no';
-            $submitted_roles  = isset( $_POST['sywat_roles'] ) && is_array( $_POST['sywat_roles'] ) ? array_map( 'sanitize_text_field', $_POST['sywat_roles'] ) : array( 'tfaa_member' );
-            $board_positions  = isset( $_POST['board_positions'] ) && is_array( $_POST['board_positions'] ) ? array_map( 'sanitize_text_field', $_POST['board_positions'] ) : array();
-            $shop_id          = isset( $_POST['sywat_shop_id'] ) ? sanitize_text_field( $_POST['sywat_shop_id'] ) : '';
+
+            if ( $can_assign_roles ) {
+                $submitted_roles = isset( $_POST['sywat_roles'] ) && is_array( $_POST['sywat_roles'] )
+                    ? array_map( 'sanitize_text_field', $_POST['sywat_roles'] )
+                    : array( 'tfaa_member' );
+                if ( ! $is_wp_admin ) {
+                    $submitted_roles = array_values( array_diff( $submitted_roles, array( 'administrator' ) ) );
+                }
+                if ( empty( $submitted_roles ) ) {
+                    $submitted_roles = array( 'tfaa_member' );
+                }
+                $board_positions = isset( $_POST['board_positions'] ) && is_array( $_POST['board_positions'] )
+                    ? array_map( 'sanitize_text_field', $_POST['board_positions'] )
+                    : array();
+                $shop_id = isset( $_POST['sywat_shop_id'] ) ? sanitize_text_field( $_POST['sywat_shop_id'] ) : '';
+            } else {
+                $submitted_roles = array( 'tfaa_member' );
+                $board_positions = array();
+                $shop_id         = '';
+            }
 
             $address_1 = isset( $_POST['address_1'] ) ? sanitize_text_field( $_POST['address_1'] ) : '';
             $address_2 = isset( $_POST['address_2'] ) ? sanitize_text_field( $_POST['address_2'] ) : '';
@@ -455,7 +485,7 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                 }
             }
 
-            if ( function_exists( 'sywat_sync_user_board_roles' ) ) {
+            if ( $can_assign_roles && function_exists( 'sywat_sync_user_board_roles' ) ) {
                 sywat_sync_user_board_roles( $user_id, $board_positions );
             }
 
@@ -476,7 +506,7 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
             update_user_meta( $user_id, 'sywat_state', $state );
             update_user_meta( $user_id, 'sywat_zip', $zip );
 
-            if ( ! empty( $shop_id ) ) {
+            if ( $can_assign_roles && ! empty( $shop_id ) ) {
                 update_user_meta( $user_id, 'sywat_shop_id', $shop_id );
             }
 
@@ -583,33 +613,43 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                 update_user_meta( $user_id, 'sywat_state', $state );
                 update_user_meta( $user_id, 'sywat_zip', $zip );
 
-                if ( ! empty( $shop_id ) ) {
-                    update_user_meta( $user_id, 'sywat_shop_id', $shop_id );
-                } else {
-                    delete_user_meta( $user_id, 'sywat_shop_id' );
-                }
-
-                $user_obj = new WP_User( $user_id );
-                if ( $user_obj->exists() ) {
-                    $officer_roles = array(
-                        'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary', 
-                        'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster', 
-                        'tfaa_tournament_director', 'tfaa_field_governor'
-                    );
-
-                    foreach ( (array) $user_obj->roles as $old_role ) {
-                        if ( ! in_array( $old_role, $submitted_roles, true ) && ! in_array( $old_role, $officer_roles, true ) ) {
-                            $user_obj->remove_role( $old_role );
-                        }
-                    }
-                    foreach ( $submitted_roles as $new_role ) {
-                        if ( ! in_array( $new_role, (array) $user_obj->roles, true ) && ! in_array( $new_role, $officer_roles, true ) ) {
-                            $user_obj->add_role( $new_role );
-                        }
+                if ( $can_assign_roles ) {
+                    if ( ! empty( $shop_id ) ) {
+                        update_user_meta( $user_id, 'sywat_shop_id', $shop_id );
+                    } else {
+                        delete_user_meta( $user_id, 'sywat_shop_id' );
                     }
 
-                    if ( function_exists( 'sywat_sync_user_board_roles' ) ) {
-                        sywat_sync_user_board_roles( $user_id, $board_positions );
+                    $user_obj = new WP_User( $user_id );
+                    if ( $user_obj->exists() ) {
+                        $officer_roles = array(
+                            'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary',
+                            'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster',
+                            'tfaa_tournament_director', 'tfaa_field_governor'
+                        );
+
+                        // Prevent non-administrators from granting or revoking the administrator role
+                        if ( ! $is_wp_admin ) {
+                            $submitted_roles = array_values( array_diff( $submitted_roles, array( 'administrator' ) ) );
+                            if ( in_array( 'administrator', (array) $user_obj->roles, true ) ) {
+                                $submitted_roles[] = 'administrator';
+                            }
+                        }
+
+                        foreach ( (array) $user_obj->roles as $old_role ) {
+                            if ( ! in_array( $old_role, $submitted_roles, true ) && ! in_array( $old_role, $officer_roles, true ) ) {
+                                $user_obj->remove_role( $old_role );
+                            }
+                        }
+                        foreach ( $submitted_roles as $new_role ) {
+                            if ( ! in_array( $new_role, (array) $user_obj->roles, true ) && ! in_array( $new_role, $officer_roles, true ) ) {
+                                $user_obj->add_role( $new_role );
+                            }
+                        }
+
+                        if ( function_exists( 'sywat_sync_user_board_roles' ) ) {
+                            sywat_sync_user_board_roles( $user_id, $board_positions );
+                        }
                     }
                 }
 
@@ -692,8 +732,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
             // Delete Dependent Sub-Profile Permanently
             if ( $primary_user_id > 0 && ! empty( $system_id ) ) {
-                $dep = function_exists( 'sywat_get_household_dependent_by_system_id' ) 
-                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $system_id ) 
+                $dep = function_exists( 'sywat_get_household_dependent_by_system_id' )
+                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $system_id )
                     : null;
                 $dep_name = ( $dep && isset( $dep['first_name'] ) ) ? $dep['first_name'] . ' ' . $dep['last_name'] : 'Family member';
 
@@ -734,8 +774,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
             $system_id       = isset( $_POST['target_system_id'] ) ? sanitize_text_field( $_POST['target_system_id'] ) : '';
 
             if ( $primary_user_id > 0 && ! empty( $system_id ) ) {
-                $dep = function_exists( 'sywat_get_household_dependent_by_system_id' ) 
-                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $system_id ) 
+                $dep = function_exists( 'sywat_get_household_dependent_by_system_id' )
+                    ? sywat_get_household_dependent_by_system_id( $primary_user_id, $system_id )
                     : null;
                 $dep_name = ( $dep && isset( $dep['first_name'] ) ) ? $dep['first_name'] . ' ' . $dep['last_name'] : 'Family member';
 
@@ -808,7 +848,7 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
             if ( function_exists( 'sywat_sync_user_board_roles' ) ) {
                 sywat_sync_user_board_roles( $user_id, $positions );
             }
-            
+
             if ( empty( $positions ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Board positions and officer roles removed for member.</div>';
             }
@@ -827,8 +867,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                 $user_obj = new WP_User( $user_id );
                 if ( $user_obj->exists() ) {
                     $officer_roles = array(
-                        'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary', 
-                        'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster', 
+                        'tfaa_president', 'tfaa_vice_president', 'tfaa_secretary',
+                        'tfaa_treasurer', 'tfaa_social_media_director', 'tfaa_webmaster',
                         'tfaa_tournament_director', 'tfaa_field_governor'
                     );
                     foreach ( $officer_roles as $o_role ) {
@@ -843,8 +883,8 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
         // 10. TRANSFER / MERGE STANDALONE PRIMARY ACCOUNT OR UNASSIGNED POOL ARCHER INTO TARGET HOUSEHOLD
         if ( $action === 'transfer_household_member' ) {
-            if ( ! current_user_can( 'administrator' ) ) {
-                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Only administrators can merge or transfer member accounts.</div>';
+            if ( ! $can_assign_roles ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to merge or transfer member accounts.</div>';
             }
 
             $source_user_id   = isset( $_POST['source_user_id'] ) ? intval( $_POST['source_user_id'] ) : 0;
@@ -969,7 +1009,7 @@ if ( ! function_exists( 'sywat_ajax_search_head_of_households' ) ) {
         if ( is_array( $members ) ) {
             foreach ( $members as $m ) {
                 if ( ! $m instanceof WP_User ) continue;
-                $nfaa_id = get_user_meta( $m->ID, 'sywat_nfaa_number', true );
+                $nfaa_id     = get_user_meta( $m->ID, 'sywat_nfaa_number', true );
                 $search_blob = strtolower( $m->display_name . ' ' . $m->user_email . ' ' . $m->first_name . ' ' . $m->last_name . ' ' . $nfaa_id );
 
                 if ( stripos( $search_blob, strtolower( $term ) ) !== false ) {
@@ -1008,13 +1048,13 @@ if ( ! function_exists( 'sywat_ajax_search_unassigned_archers' ) ) {
         }
 
         $results = array();
-        
+
         // Search unassigned pool
         $pool = get_option( 'sywat_unassigned_archers', array() );
         if ( is_array( $pool ) ) {
             foreach ( $pool as $sys_id => $item ) {
-                $fn = isset( $item['first_name'] ) ? $item['first_name'] : '';
-                $ln = isset( $item['last_name'] ) ? $item['last_name'] : '';
+                $fn   = isset( $item['first_name'] ) ? $item['first_name'] : '';
+                $ln   = isset( $item['last_name'] ) ? $item['last_name'] : '';
                 $name = trim( $fn . ' ' . $ln );
                 if ( stripos( $name, $term ) !== false || stripos( isset( $item['nfaa_number'] ) ? $item['nfaa_number'] : '', $term ) !== false ) {
                     $results[] = array(
@@ -1052,11 +1092,15 @@ if ( ! function_exists( 'sywat_ajax_purge_test_members_chunk' ) ) {
             wp_send_json_error( array( 'message' => 'Security token expired. Please refresh the page and try again.' ) );
         }
 
-        if ( ! current_user_can( 'administrator' ) ) {
+        $can_import_reset = function_exists( 'sywat_can_import_reset_members' )
+            ? sywat_can_import_reset_members()
+            : current_user_can( 'administrator' );
+
+        if ( ! $can_import_reset ) {
             if ( ob_get_length() ) {
                 ob_clean();
             }
-            wp_send_json_error( array( 'message' => 'Access denied. Only administrators can execute batch data purges.' ) );
+            wp_send_json_error( array( 'message' => 'Access denied. You do not have permission to execute batch data purges.' ) );
         }
 
         require_once ABSPATH . 'wp-admin/includes/user.php';
@@ -1175,7 +1219,7 @@ if ( ! function_exists( 'sywat_ajax_purge_test_members_chunk' ) ) {
             'protected_count' => $protected_count,
             'remaining'       => $remaining,
             'percent'         => $percent,
-            'message'         => $finished 
+            'message'         => $finished
                 ? sprintf( '🗑️ Batch Purge Complete! Deleted %d test member accounts. Protected %d accounts.', $new_total_deleted, $protected_count )
                 : sprintf( 'Purged %d of %d accounts (%d%%)', $new_total_deleted, $total_purgeable, $percent ),
         ) );
