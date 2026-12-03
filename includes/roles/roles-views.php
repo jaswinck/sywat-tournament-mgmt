@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Portal Views
  * Path: includes/roles/roles-views.php
- * Description: Pure view renderer for the [sywat_manage_roles] portal with three card-docked tabs: Feature Permissions Matrix (24 capabilities x live roles with column quick-toggles and search), Menu & Navigation Visibility (SYWAT top-bar menu matrix + WordPress Navigation Menu per-item role restrictions), and Login Redirects & Custom Roles (post-login landing pages, custom role creation with permission cloning, and custom role deletion).
+ * Description: Pure view renderer for the [sywat_manage_roles] portal with four card-docked tabs: Feature Permissions Matrix (24 capabilities x live roles with column quick-toggles and search), Menu Visibility (SYWAT top-bar menu matrix + WordPress Navigation Menu per-item role restrictions), Login Redirects (per-role post-login landing pages), and Create / Manage Roles (custom role creation with permission cloning and custom role deletion).
  * Compliance: Pure view layer — zero output at include time, zero direct DB/option queries, zero inline style attributes, zero inline JS event handlers (all client actions delegated via data-sywat-action to sywat-roles.js), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -43,13 +43,17 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
         $redirects_matrix = isset( $matrix['login_redirects'] ) && is_array( $matrix['login_redirects'] ) ? $matrix['login_redirects'] : array();
 
         $active_tab = isset( $_REQUEST['roles_tab'] ) ? sanitize_key( wp_unslash( $_REQUEST['roles_tab'] ) ) : 'capabilities';
-        if ( ! in_array( $active_tab, array( 'capabilities', 'menus', 'settings' ), true ) ) {
+        if ( $active_tab === 'settings' ) {
+            $active_tab = 'redirects';
+        }
+        if ( ! in_array( $active_tab, array( 'capabilities', 'menus', 'redirects', 'roles' ), true ) ) {
             $active_tab = 'capabilities';
         }
 
-        $tab_url_caps     = add_query_arg( 'roles_tab', 'capabilities', $page_url );
-        $tab_url_menus    = add_query_arg( 'roles_tab', 'menus', $page_url );
-        $tab_url_settings = add_query_arg( 'roles_tab', 'settings', $page_url );
+        $tab_url_caps      = add_query_arg( 'roles_tab', 'capabilities', $page_url );
+        $tab_url_menus     = add_query_arg( 'roles_tab', 'menus', $page_url );
+        $tab_url_redirects = add_query_arg( 'roles_tab', 'redirects', $page_url );
+        $tab_url_roles     = add_query_arg( 'roles_tab', 'roles', $page_url );
 
         ob_start();
         ?>
@@ -64,8 +68,11 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                 <a href="<?php echo esc_url( $tab_url_menus ); ?>" class="sywat-tab-item <?php echo ( $active_tab === 'menus' ) ? 'active' : ''; ?>">
                     🧭 Menu Visibility
                 </a>
-                <a href="<?php echo esc_url( $tab_url_settings ); ?>" class="sywat-tab-item <?php echo ( $active_tab === 'settings' ) ? 'active' : ''; ?>">
-                    ⚙️ Login Redirects &amp; Custom Roles
+                <a href="<?php echo esc_url( $tab_url_redirects ); ?>" class="sywat-tab-item <?php echo ( $active_tab === 'redirects' ) ? 'active' : ''; ?>">
+                    🚪 Login Redirects
+                </a>
+                <a href="<?php echo esc_url( $tab_url_roles ); ?>" class="sywat-tab-item <?php echo ( $active_tab === 'roles' ) ? 'active' : ''; ?>">
+                    ➕ Create / Manage Roles
                 </a>
             </div>
 
@@ -340,9 +347,9 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                     </form>
                 </div>
 
-            <?php else : ?>
-                <!-- TAB 3: LOGIN REDIRECTS & CUSTOM ROLES -->
-                <div class="sywat-card no-print sywat-mb-4">
+            <?php elseif ( $active_tab === 'redirects' ) : ?>
+                <!-- TAB 3: POST-LOGIN LANDING PAGES -->
+                <div class="sywat-card no-print">
                     <div class="sywat-card-header-bar">
                         <div>
                             <h2>🚪 Post-Login Landing Pages</h2>
@@ -350,7 +357,7 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                         </div>
                     </div>
 
-                    <form method="post" action="<?php echo esc_url( $tab_url_settings ); ?>" id="sywat_role_redirects_form">
+                    <form method="post" action="<?php echo esc_url( $tab_url_redirects ); ?>" id="sywat_role_redirects_form">
                         <?php wp_nonce_field( 'sywat_roles_action', 'sywat_roles_nonce' ); ?>
                         <input type="hidden" name="sywat_roles_action" value="save_login_redirects">
 
@@ -395,7 +402,8 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                     </form>
                 </div>
 
-                <!-- CUSTOM ROLE MANAGEMENT CARD -->
+            <?php else : ?>
+                <!-- TAB 4: CREATE & MANAGE CUSTOM ROLES -->
                 <div class="sywat-card no-print">
                     <div class="sywat-card-header-bar">
                         <div>
@@ -404,7 +412,7 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                         </div>
                     </div>
 
-                    <form method="post" action="<?php echo esc_url( $tab_url_settings ); ?>" id="sywat_create_custom_role_form" class="sywat-mb-4">
+                    <form method="post" action="<?php echo esc_url( $tab_url_roles ); ?>" id="sywat_create_custom_role_form" class="sywat-mb-4">
                         <?php wp_nonce_field( 'sywat_roles_action', 'sywat_roles_nonce' ); ?>
                         <input type="hidden" name="sywat_roles_action" value="create_custom_role">
 
@@ -464,7 +472,7 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                                             <?php elseif ( intval( $role_info['user_count'] ) > 0 ) : ?>
                                                 <span class="sywat-label-subtext">Reassign users first</span>
                                             <?php else : ?>
-                                                <form method="post" action="<?php echo esc_url( $tab_url_settings ); ?>" data-sywat-confirm="Permanently delete custom role '<?php echo esc_attr( $role_info['name'] ); ?>'?">
+                                                <form method="post" action="<?php echo esc_url( $tab_url_roles ); ?>" data-sywat-confirm="Permanently delete custom role '<?php echo esc_attr( $role_info['name'] ); ?>'?">
                                                     <?php wp_nonce_field( 'sywat_roles_action', 'sywat_roles_nonce' ); ?>
                                                     <input type="hidden" name="sywat_roles_action" value="delete_custom_role">
                                                     <input type="hidden" name="target_role_slug" value="<?php echo esc_attr( $role_slug ); ?>">
