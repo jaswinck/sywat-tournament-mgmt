@@ -2,14 +2,21 @@
 /**
  * Sub-Module: TFAA Authentication Actions & Routing Handler
  * Path: includes/auth/sywat-auth-actions.php
+ * Description: Handles front-end login, logout, lost password, and password reset POST actions with role-driven post-login redirect resolution backed by the Roles & Permissions Manager matrix.
+ * Compliance: Pure action layer — zero output at include time, nonce-verified POST handling, omitted closing PHP tag.
  * Author: SYWAT / TFAA Archery
- * Version: 1.1.0
+ * Version: 1.2.0
  */
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
 
 /**
- * Resolve post-login destination URL based on user role or explicit redirect target.
+ * Resolve post-login destination URL based on explicit redirect target or the Roles Manager redirect matrix.
+ *
+ * @param WP_User $user Authenticated WordPress user object.
+ * @return string       Validated destination URL.
  */
 if ( ! function_exists( 'sywat_get_post_login_redirect_url' ) ) {
     function sywat_get_post_login_redirect_url( $user ) {
@@ -19,13 +26,25 @@ if ( ! function_exists( 'sywat_get_post_login_redirect_url' ) ) {
             return wp_validate_redirect( esc_url_raw( wp_unslash( $_REQUEST['redirect_to'] ) ), home_url() );
         }
 
-        // 2. Administrators, TFAA Board Members, Directors & Shop Managers -> Tournaments Admin Page
-        if ( function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments( $user->ID ) ) {
+        // 2. Resolve destination from the Roles & Permissions Manager redirect matrix
+        if ( $user instanceof WP_User && function_exists( 'sywat_get_role_login_redirect' ) ) {
+            $redirect_key = sywat_get_role_login_redirect( $user->ID );
+
+            if ( $redirect_key === 'home' || $redirect_key === '' ) {
+                return home_url();
+            }
+
+            if ( function_exists( 'sywat_page_url' ) ) {
+                return sywat_page_url( $redirect_key );
+            }
+        }
+
+        // 3. Legacy fallback if Roles Manager engine is unavailable
+        if ( $user instanceof WP_User && function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments( $user->ID ) ) {
             return sywat_page_url( 'after_login_manager' );
         }
 
-        // 3. Shop Operators -> Check-In Desk Page
-        if ( function_exists( 'sywat_user_has_any_role' ) && sywat_user_has_any_role( array( 'sywat_shop_user' ), $user->ID ) ) {
+        if ( $user instanceof WP_User && function_exists( 'sywat_user_has_any_role' ) && sywat_user_has_any_role( array( 'sywat_shop_user' ), $user->ID ) ) {
             return sywat_page_url( 'after_login_shop' );
         }
 
@@ -36,6 +55,8 @@ if ( ! function_exists( 'sywat_get_post_login_redirect_url' ) ) {
 
 /**
  * Handle Authentication Post Requests (Login, Logout, Lost Password, Reset Password)
+ *
+ * @return void
  */
 if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
     function sywat_handle_auth_actions() {
@@ -43,7 +64,7 @@ if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
             return;
         }
 
-        $action = sanitize_text_field( $_REQUEST['sywat_auth_action'] );
+        $action = sanitize_text_field( wp_unslash( $_REQUEST['sywat_auth_action'] ) );
 
         // 1. Handle Logout Action
         if ( $action === 'logout' ) {
@@ -62,7 +83,7 @@ if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
                 return;
             }
 
-            $username = isset( $_POST['sywat_user_login'] ) ? trim( sanitize_text_field( $_POST['sywat_user_login'] ) ) : '';
+            $username = isset( $_POST['sywat_user_login'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['sywat_user_login'] ) ) ) : '';
             $password = isset( $_POST['sywat_user_pass'] ) ? $_POST['sywat_user_pass'] : '';
             $remember = ! empty( $_POST['sywat_rememberme'] );
 
@@ -84,7 +105,7 @@ if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
             } else {
                 wp_set_current_user( $user->ID );
                 wp_set_auth_cookie( $user->ID, $remember );
-                
+
                 $redirect_url = sywat_get_post_login_redirect_url( $user );
                 wp_safe_redirect( $redirect_url );
                 exit;
@@ -98,7 +119,7 @@ if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
                 return;
             }
 
-            $user_input = isset( $_POST['sywat_user_login'] ) ? trim( sanitize_text_field( $_POST['sywat_user_login'] ) ) : '';
+            $user_input = isset( $_POST['sywat_user_login'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['sywat_user_login'] ) ) ) : '';
             if ( empty( $user_input ) ) {
                 $GLOBALS['sywat_auth_error'] = 'Please enter your username or email address.';
                 return;
@@ -121,8 +142,8 @@ if ( ! function_exists( 'sywat_handle_auth_actions' ) ) {
                 return;
             }
 
-            $key   = isset( $_POST['rp_key'] ) ? sanitize_text_field( $_POST['rp_key'] ) : '';
-            $login = isset( $_POST['rp_login'] ) ? sanitize_text_field( $_POST['rp_login'] ) : '';
+            $key   = isset( $_POST['rp_key'] ) ? sanitize_text_field( wp_unslash( $_POST['rp_key'] ) ) : '';
+            $login = isset( $_POST['rp_login'] ) ? sanitize_text_field( wp_unslash( $_POST['rp_login'] ) ) : '';
             $pass1 = isset( $_POST['pass1'] ) ? $_POST['pass1'] : '';
             $pass2 = isset( $_POST['pass2'] ) ? $_POST['pass2'] : '';
 
