@@ -2,13 +2,15 @@
 /**
  * Sub-Module: Member Management Loader Shell
  * Path: includes/members/class-sywat-members.php
- * Description: Main loader binding public/admin shortcode [sywat_members], registering sub-module data engines, helper utilities, action processors, and modals, and enqueuing sub-module assets.
+ * Description: Main loader binding public/admin shortcode [sywat_members], registering sub-module data engines, helper utilities, action processors, and modals, and enqueuing sub-module assets with Roles Manager capability checks.
  * Compliance: Registers script hooks for external JS asset loading using SYWAT_PLUGIN_URL and filemtime(). Requires data layer separation. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 4.1.2
+ * Version: 4.2.0
  */
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
 
 // Require Sub-Module Files
 require_once plugin_dir_path( __FILE__ ) . 'members-data.php';
@@ -39,7 +41,7 @@ if ( ! function_exists( 'sywat_enqueue_members_assets' ) ) {
 
         $js_url  = $plugin_root_url . 'assets/js/sywat-members.js';
         $js_path = $plugin_root_path . 'assets/js/sywat-members.js';
-        $version = file_exists( $js_path ) ? filemtime( $js_path ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '4.1.2' );
+        $version = file_exists( $js_path ) ? filemtime( $js_path ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '4.2.0' );
 
         wp_enqueue_script(
             'sywat-members-js',
@@ -50,8 +52,12 @@ if ( ! function_exists( 'sywat_enqueue_members_assets' ) ) {
         );
 
         // Temporary POC Asset: Enqueue TFAA Reconciliation JS only when the modal is opened (Remove Post-POC)
+        $can_reconcile = function_exists( 'sywat_can_import_reset_members' )
+            ? sywat_can_import_reset_members()
+            : current_user_can( 'administrator' );
+
         if (
-            current_user_can( 'administrator' ) &&
+            $can_reconcile &&
             isset( $_GET['reconcile_tfaa'] ) &&
             sanitize_text_field( wp_unslash( $_GET['reconcile_tfaa'] ) ) === '1'
         ) {
