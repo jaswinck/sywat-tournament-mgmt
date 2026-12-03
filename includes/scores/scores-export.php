@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine CSV Export Processor
  * Path: includes/scores/scores-export.php
- * Description: Generates and streams standard CSV score reports for locked lines, formatting archer names as "LastName, FirstName" via the shared identity formatter (preserving generational suffixes), resolving scores, X counts, incomplete round flags ("is_inc" -> "Incomplete (Y)"), and TFAA division/style export codes from database configuration, tagging guest/duplicate scores, and returning cleanly when no lines are locked so the page renders an inline error notice.
+ * Description: Generates and streams standard CSV score reports for locked lines, gated by sywat_can_export_scores() via the Roles Manager, formatting archer names as "LastName, FirstName" via the shared identity formatter (preserving generational suffixes), resolving scores, X counts, incomplete round flags ("is_inc" -> "Incomplete (Y)"), and TFAA division/style export codes from database configuration, tagging guest/duplicate scores, and returning cleanly when no lines are locked so the page renders an inline error notice.
  * Compliance: Pure export processor — zero output at include time, template_redirect hook before theme headers, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.2.1
+ * Version: 7.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -28,12 +28,12 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                 wp_die( 'Security token expired. Please refresh and try again.' );
             }
 
-            $user          = wp_get_current_user();
-            $user_roles    = (array) $user->roles;
-            $allowed_roles = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor', 'sywat_shop_manager' );
+            $can_export = function_exists( 'sywat_can_export_scores' )
+                ? sywat_can_export_scores()
+                : ( function_exists( 'sywat_can_manage_tournaments' ) ? sywat_can_manage_tournaments() : current_user_can( 'administrator' ) );
 
-            if ( ! is_user_logged_in() || ! array_intersect( $allowed_roles, $user_roles ) ) {
-                wp_die( 'Access Denied: Administrator or Shop Manager access required.' );
+            if ( ! is_user_logged_in() || ! $can_export ) {
+                wp_die( 'Access Denied: Score CSV export permission is required.' );
             }
 
             global $wpdb;
@@ -53,7 +53,6 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
 
             wp_cache_delete( 'sywat_locks_' . $active_t_slug, 'options' );
             $locked_lines = get_option( 'sywat_locks_' . $active_t_slug, array() );
-
             if ( ! is_array( $locked_lines ) || empty( $locked_lines ) ) {
                 return;
             }
@@ -66,10 +65,12 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
             }
 
             // Fetch ALL checked-in archers for the active tournament across locked lines
-            $results = $wpdb->get_results( $wpdb->prepare(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
-            ) );
+            $results = $wpdb->get_results(
+                $wpdb->prepare(
+                    "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
+                )
+            );
 
             $export_regs = array();
             foreach ( $results as $row ) {
@@ -126,7 +127,6 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                         $div_code = strtoupper( trim( (string) $div_rec['code'] ) );
                     }
                 }
-
                 if ( $div_code === '' ) {
                     if ( stripos( $div_raw, 'Cub' ) !== false ) {
                         $div_code = 'C';
@@ -146,9 +146,8 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                 }
 
                 $gender_code = ( strcasecmp( $gender_raw, 'Female' ) === 0 ) ? 'F' : 'M';
-
-                $is_pro     = ( stripos( $style_raw, 'Pro' ) !== false );
-                $style_code = '';
+                $is_pro      = ( stripos( $style_raw, 'Pro' ) !== false );
+                $style_code  = '';
 
                 if ( $has_style_lookup && $style_raw !== '' ) {
                     $style_rec = sywat_find_shooting_style( $style_raw );
@@ -161,7 +160,6 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                         }
                     }
                 }
-
                 if ( $style_code === '' ) {
                     if ( stripos( $style_raw, 'Genesis' ) !== false ) {
                         $style_code = 'GEN';
@@ -197,7 +195,6 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                 }
 
                 $div_style_str = $div_code . $gender_code . $style_code;
-
                 if ( $is_pro ) {
                     $div_style_str = 'P' . $div_style_str;
                 }
