@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Visual Views & Shortcode Renderer
  * Path: includes/scores/scores-views.php
- * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs, canonical shooting line labels, line score tracker cards matching Check-In's sibling-form side-by-side / full-width locked button layout (hiding Enter Scores when locked), surname-sorted ("LastName, FirstName") archer score entry table with pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, always-visible admin Export CSV trigger with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
+ * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs, canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
  * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero output at include time, zero inline styles, zero inline JS attributes (data-sywat-action delegation only), filemtime() cache-busted external JS asset, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.3.3
+ * Version: 8.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -28,6 +28,8 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
         ob_start();
 
         $is_admin               = ! empty( $ctx['is_admin'] );
+        $can_lock_lines         = isset( $ctx['can_lock_lines'] ) ? ! empty( $ctx['can_lock_lines'] ) : $is_admin;
+        $can_export_scores      = isset( $ctx['can_export_scores'] ) ? ! empty( $ctx['can_export_scores'] ) : $is_admin;
         $can_manage_tournaments = ! empty( $ctx['can_manage_tournaments'] );
         $can_register_shooters  = ! empty( $ctx['can_register_shooters'] );
         $can_access_desk        = ! empty( $ctx['can_access_desk'] );
@@ -77,8 +79,9 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
             $r_xs        = isset( $rd['x_count'] ) ? intval( $rd['x_count'] ) : 0;
             $r_inc       = ! empty( $rd['is_inc'] );
             $r_unentered = ( $r_score === 0 && $r_xs === 0 && ! $r_inc );
-            $line_ok     = ( $selected_line_idx === 'all' || $selected_line_idx === '' || $r_line === $selected_line_idx );
-            $query_ok    = ( $clean_search_init === '' || strpos( $r_tokens, $clean_search_init ) !== false );
+
+            $line_ok  = ( $selected_line_idx === 'all' || $selected_line_idx === '' || $r_line === $selected_line_idx );
+            $query_ok = ( $clean_search_init === '' || strpos( $r_tokens, $clean_search_init ) !== false );
 
             if ( $line_ok && $query_ok ) {
                 $initial_visible_count++;
@@ -96,7 +99,6 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
 
         $tab_query_args = ! empty( $selected_tournament ) ? array( 'selected_tournament' => $selected_tournament ) : array();
         ?>
-
         <div class="sywat-wrap">
             <div id="sywat_scores_inline_notice"><?php echo $notice; ?></div>
 
@@ -119,6 +121,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
 
             <!-- Master Single Unified Desk Card -->
             <div class="sywat-card no-print">
+
                 <!-- Integrated Control Panel Filter Toolbar Header Bar -->
                 <div class="sywat-card-header-bar">
                     <div>
@@ -150,9 +153,9 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                     <option value="all" <?php selected( $selected_line_idx, 'all' ); ?>>All Lines (Entire Weekend)</option>
                                     <?php foreach ( $lines as $idx => $line ) : ?>
                                         <?php
-                                            $opt_line_label = function_exists( 'sywat_scores_resolve_line_label' )
-                                                ? sywat_scores_resolve_line_label( $line, $idx )
-                                                : ( ! empty( $line['name'] ) ? $line['name'] : 'Line ' . ( intval( $idx ) + 1 ) );
+                                        $opt_line_label = function_exists( 'sywat_scores_resolve_line_label' )
+                                            ? sywat_scores_resolve_line_label( $line, $idx )
+                                            : ( ! empty( $line['name'] ) ? $line['name'] : 'Line ' . ( intval( $idx ) + 1 ) );
                                         ?>
                                         <option value="<?php echo esc_attr( $idx ); ?>" <?php selected( (string) $selected_line_idx, (string) $idx ); ?>>
                                             <?php echo esc_html( $opt_line_label ); ?>
@@ -173,32 +176,30 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                     <div class="sywat-table-header-bar">
                         <h2>Line Score Tracker</h2>
                     </div>
+
                     <?php if ( ! empty( $tracker_lines ) ) : ?>
                         <div class="sywat-tracker-grid">
                             <?php foreach ( $tracker_lines as $item ) : ?>
                                 <?php
-                                    $idx                 = (string) $item['idx'];
-                                    $line_title          = function_exists( 'sywat_scores_resolve_line_label' )
-                                        ? sywat_scores_resolve_line_label( $item['line'], $idx )
-                                        : ( ! empty( $item['line']['name'] ) ? $item['line']['name'] : 'Line ' . ( intval( $idx ) + 1 ) );
-                                    $total_line_shooters = intval( $item['total'] );
-                                    $scores_entered_line = intval( $item['entered'] );
-                                    $is_line_locked      = ! empty( $item['is_locked'] );
-                                    $is_complete         = ! empty( $item['is_complete'] );
+                                $idx                 = (string) $item['idx'];
+                                $line_title          = function_exists( 'sywat_scores_resolve_line_label' )
+                                    ? sywat_scores_resolve_line_label( $item['line'], $idx )
+                                    : ( ! empty( $item['line']['name'] ) ? $item['line']['name'] : 'Line ' . ( intval( $idx ) + 1 ) );
+                                $total_line_shooters = intval( $item['total'] );
+                                $scores_entered_line = intval( $item['entered'] );
+                                $is_line_locked      = ! empty( $item['is_locked'] );
+                                $is_complete         = ! empty( $item['is_complete'] );
 
-                                    if ( $is_line_locked ) {
-                                        $status_badge = '<span class="sywat-badge sywat-badge-full">🔒 Locked</span>';
-                                    } elseif ( $is_complete ) {
-                                        $status_badge = '<span class="sywat-badge sywat-badge-open">✅ Complete</span>';
-                                    } else {
-                                        $pending      = intval( $item['pending'] );
-                                        $status_badge = '<span class="sywat-badge sywat-badge-prereg">' . $pending . ' Pending</span>';
-                                    }
+                                if ( $is_line_locked ) {
+                                    $status_badge = '<span class="sywat-badge sywat-badge-full">🔒 Locked</span>';
+                                } elseif ( $is_complete ) {
+                                    $status_badge = '<span class="sywat-badge sywat-badge-open">✅ Complete</span>';
+                                } else {
+                                    $pending      = intval( $item['pending'] );
+                                    $status_badge = '<span class="sywat-badge sywat-badge-prereg">' . $pending . ' Pending</span>';
+                                }
                                 ?>
-                                <div class="sywat-tracker-card"
-                                     data-line-idx="<?php echo esc_attr( $idx ); ?>"
-                                     data-total="<?php echo intval( $total_line_shooters ); ?>"
-                                     data-is-locked="<?php echo $is_line_locked ? '1' : '0'; ?>">
+                                <div class="sywat-tracker-card" data-line-idx="<?php echo esc_attr( $idx ); ?>" data-total="<?php echo intval( $total_line_shooters ); ?>" data-is-locked="<?php echo $is_line_locked ? '1' : '0'; ?>">
                                     <div>
                                         <div class="sywat-tracker-card-header">
                                             <strong class="sywat-tracker-card-title"><?php echo esc_html( $line_title ); ?></strong>
@@ -208,7 +209,6 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                             <span><strong>Scores Saved:</strong> <span class="sywat-tracker-entered-count"><?php echo intval( $scores_entered_line ); ?></span> / <?php echo intval( $total_line_shooters ); ?></span>
                                         </div>
                                     </div>
-
                                     <div class="sywat-tracker-card-actions">
                                         <?php if ( ! $is_line_locked ) : ?>
                                             <form method="post" class="sywat-scores-line-filter-form">
@@ -219,7 +219,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                             </form>
                                         <?php endif; ?>
 
-                                        <?php if ( $is_admin ) : ?>
+                                        <?php if ( $can_lock_lines ) : ?>
                                             <form method="post">
                                                 <?php wp_nonce_field( 'sywat_scores_action', 'sywat_nonce' ); ?>
                                                 <input type="hidden" name="selected_tournament" value="<?php echo esc_attr( $selected_tournament ); ?>">
@@ -243,11 +243,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
 
                 <!-- Nested Section: Main Archer Scores Table -->
                 <div>
-                    <form method="post"
-                          id="sywat_batch_score_form"
-                          data-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>"
-                          data-locked-lines="<?php echo esc_attr( wp_json_encode( $locked_lines ) ); ?>"
-                          data-has-locked-lines="<?php echo ! empty( $locked_lines ) ? '1' : '0'; ?>">
+                    <form method="post" id="sywat_batch_score_form" data-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" data-locked-lines="<?php echo esc_attr( wp_json_encode( $locked_lines ) ); ?>" data-has-locked-lines="<?php echo ! empty( $locked_lines ) ? '1' : '0'; ?>">
                         <?php wp_nonce_field( 'sywat_scores_action', 'sywat_nonce' ); ?>
                         <input type="hidden" name="selected_tournament" value="<?php echo esc_attr( $selected_tournament ); ?>">
                         <input type="hidden" name="selected_line_idx" class="sywat-scores-hidden-line" value="<?php echo esc_attr( $selected_line_idx ); ?>">
@@ -255,7 +251,6 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
 
                         <div class="sywat-table-header-bar">
                             <h2>Archer Scores (<span id="sywat_scores_visible_count"><?php echo intval( $initial_visible_count ); ?></span>)</h2>
-
                             <div class="sywat-table-header-controls">
                                 <!-- Live Search Input Group -->
                                 <div class="sywat-search-input-group">
@@ -264,25 +259,17 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                 </div>
 
                                 <!-- Single-Button Unentered / Show All View Toggle -->
-                                <button type="button"
-                                        id="sywat_scores_unentered_btn"
-                                        class="sywat-btn sywat-btn-secondary"
-                                        data-sywat-action="toggle-scores-unentered"
-                                        aria-pressed="false">
+                                <button type="button" id="sywat_scores_unentered_btn" class="sywat-btn sywat-btn-secondary" data-sywat-action="toggle-scores-unentered" aria-pressed="false">
                                     Unentered (<?php echo intval( $initial_unentered_count ); ?>)
                                 </button>
 
                                 <!-- Isolated Save Scores Button (Saves only uncommitted rows edited in this session) -->
-                                <button type="button"
-                                        id="sywat_scores_save_btn"
-                                        class="sywat-btn sywat-btn-success sywat-btn-icon-save"
-                                        data-sywat-action="save-uncommitted-scores"
-                                        title="Save any uncommitted score changes you entered">
+                                <button type="button" id="sywat_scores_save_btn" class="sywat-btn sywat-btn-success sywat-btn-icon-save" data-sywat-action="save-uncommitted-scores" title="Save any uncommitted score changes you entered">
                                     Save Scores
                                 </button>
 
-                                <!-- Export CSV Button (Always Visible for Admins; validates locked lines before exporting) -->
-                                <?php if ( $is_admin ) : ?>
+                                <!-- Export CSV Button (Roles Manager Gated; validates locked lines before exporting) -->
+                                <?php if ( $can_export_scores ) : ?>
                                     <button type="submit" name="sywat_action" value="export_csv" class="sywat-btn sywat-btn-primary sywat-btn-icon-export" title="Export scores for locked shooting lines to a CSV file">Export CSV</button>
                                 <?php endif; ?>
                             </div>
@@ -308,31 +295,27 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                     <tbody>
                                         <?php $num = 1; foreach ( $prepared_rows as $reg ) : ?>
                                             <?php
-                                                $rd               = isset( $reg['row_display'] ) && is_array( $reg['row_display'] ) ? $reg['row_display'] : array();
-                                                $reg_id           = isset( $rd['id'] ) ? (string) $rd['id'] : ( isset( $reg['id'] ) ? (string) $reg['id'] : '' );
-                                                $disp_archer_name = isset( $rd['name'] ) ? (string) $rd['name'] : ( isset( $reg['name'] ) ? (string) $reg['name'] : '' );
-                                                $lidx             = isset( $rd['line_idx'] ) ? (string) $rd['line_idx'] : '0';
-                                                $line_disp        = isset( $rd['line_label'] ) ? (string) $rd['line_label'] : '';
-                                                $gender_str       = isset( $rd['gender'] ) ? (string) $rd['gender'] : '—';
-                                                $div_str          = isset( $rd['division'] ) ? (string) $rd['division'] : '—';
-                                                $style_str        = isset( $rd['style'] ) ? (string) $rd['style'] : '—';
-                                                $score            = isset( $rd['score'] ) ? intval( $rd['score'] ) : 0;
-                                                $x_count          = isset( $rd['x_count'] ) ? intval( $rd['x_count'] ) : 0;
-                                                $is_inc           = ! empty( $rd['is_inc'] );
-                                                $is_locked        = ! empty( $rd['is_locked'] );
-                                                $is_unentered     = ( $score === 0 && $x_count === 0 && ! $is_inc );
-                                                $search_tokens    = isset( $rd['search_tokens'] ) ? (string) $rd['search_tokens'] : strtolower( trim( $disp_archer_name ) );
-                                                $dis_attr         = $is_locked ? 'disabled' : '';
+                                            $rd               = isset( $reg['row_display'] ) && is_array( $reg['row_display'] ) ? $reg['row_display'] : array();
+                                            $reg_id           = isset( $rd['id'] ) ? (string) $rd['id'] : ( isset( $reg['id'] ) ? (string) $reg['id'] : '' );
+                                            $disp_archer_name = isset( $rd['name'] ) ? (string) $rd['name'] : ( isset( $reg['name'] ) ? (string) $reg['name'] : '' );
+                                            $lidx             = isset( $rd['line_idx'] ) ? (string) $rd['line_idx'] : '0';
+                                            $line_disp        = isset( $rd['line_label'] ) ? (string) $rd['line_label'] : '';
+                                            $gender_str       = isset( $rd['gender'] ) ? (string) $rd['gender'] : '—';
+                                            $div_str          = isset( $rd['division'] ) ? (string) $rd['division'] : '—';
+                                            $style_str        = isset( $rd['style'] ) ? (string) $rd['style'] : '—';
+                                            $score            = isset( $rd['score'] ) ? intval( $rd['score'] ) : 0;
+                                            $x_count          = isset( $rd['x_count'] ) ? intval( $rd['x_count'] ) : 0;
+                                            $is_inc           = ! empty( $rd['is_inc'] );
+                                            $is_locked        = ! empty( $rd['is_locked'] );
+                                            $is_unentered     = ( $score === 0 && $x_count === 0 && ! $is_inc );
+                                            $search_tokens    = isset( $rd['search_tokens'] ) ? (string) $rd['search_tokens'] : strtolower( trim( $disp_archer_name ) );
+                                            $dis_attr         = $is_locked ? 'disabled' : '';
 
-                                                $is_row_line_match  = ( $selected_line_idx === 'all' || $selected_line_idx === '' || $lidx === $selected_line_idx );
-                                                $is_row_query_match = ( $clean_search_init === '' || strpos( $search_tokens, $clean_search_init ) !== false );
-                                                $is_row_visible     = ( $is_row_line_match && $is_row_query_match );
+                                            $is_row_line_match  = ( $selected_line_idx === 'all' || $selected_line_idx === '' || $lidx === $selected_line_idx );
+                                            $is_row_query_match = ( $clean_search_init === '' || strpos( $search_tokens, $clean_search_init ) !== false );
+                                            $is_row_visible     = ( $is_row_line_match && $is_row_query_match );
                                             ?>
-                                            <tr class="sywat-score-row<?php echo $is_locked ? ' locked-row' : ''; ?><?php echo $is_row_visible ? '' : ' sywat-hidden'; ?>"
-                                                data-id="<?php echo esc_attr( $reg_id ); ?>"
-                                                data-line-idx="<?php echo esc_attr( $lidx ); ?>"
-                                                data-unentered="<?php echo $is_unentered ? '1' : '0'; ?>"
-                                                data-name="<?php echo esc_attr( $search_tokens ); ?>">
+                                            <tr class="sywat-score-row<?php echo $is_locked ? ' locked-row' : ''; ?><?php echo $is_row_visible ? '' : ' sywat-hidden'; ?>" data-id="<?php echo esc_attr( $reg_id ); ?>" data-line-idx="<?php echo esc_attr( $lidx ); ?>" data-unentered="<?php echo $is_unentered ? '1' : '0'; ?>" data-name="<?php echo esc_attr( $search_tokens ); ?>">
                                                 <td class="sywat-col-center" data-label="#"><strong><?php echo $num++; ?></strong></td>
                                                 <td data-label="Archer Name"><strong><?php echo esc_html( $disp_archer_name ); ?></strong></td>
                                                 <td data-label="Shooting Line"><?php echo esc_html( $line_disp ); ?></td>
@@ -367,6 +350,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                         <?php endif; ?>
                     </form>
                 </div>
+
             <!-- Close Master Single Unified Desk Card -->
             </div>
         </div>
