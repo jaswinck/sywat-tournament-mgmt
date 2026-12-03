@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Data Access & Metric Engine
  * Path: includes/scores/scores-data.php
- * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities, filters tournaments to active-season and non-historical events (excluding archived historical_import records), executes indexed single-tournament wp_options queries with explicit object-cache invalidation on sywat_scores_{slug} prior to reading, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters.
+ * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities via the Roles Manager (including view_all_shops, lock_unlock_lines, and export_scores_csv), filters tournaments to active-season and non-historical events (excluding archived historical_import records), executes indexed single-tournament wp_options queries with explicit object-cache invalidation on sywat_scores_{slug} prior to reading, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters.
  * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, indexed single-tournament option queries, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.1
+ * Version: 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,6 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return array{
  *     can_edit: bool,
  *     is_admin: bool,
+ *     can_lock_lines: bool,
+ *     can_export_scores: bool,
  *     can_manage_tournaments: bool,
  *     can_register_shooters: bool,
  *     can_access_desk: bool,
@@ -38,30 +40,25 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 if ( ! function_exists( 'sywat_scores_get_context' ) ) {
     function sywat_scores_get_context() {
-        $user       = wp_get_current_user();
-        $user_roles = is_object( $user ) && isset( $user->roles ) ? (array) $user->roles : array();
+        $user = wp_get_current_user();
 
         $can_edit = function_exists( 'sywat_can_edit_scores' )
             ? sywat_can_edit_scores()
-            : ( is_user_logged_in() && (bool) array_intersect(
-                array(
-                    'administrator',
-                    'management',
-                    'non-shooting-member',
-                    'staff_shooter',
-                    'sywat_shop_manager',
-                    'sywat_shop_user',
-                    'tfaa_tournament_director',
-                    'tfaa_president',
-                    'tfaa_webmaster',
-                    'tfaa_admin',
-                    'tfaa_field_governor',
-                ),
-                $user_roles
-            ) );
+            : current_user_can( 'administrator' );
 
-        $admin_roles            = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor', 'sywat_shop_manager' );
-        $is_admin               = is_user_logged_in() && (bool) array_intersect( $admin_roles, $user_roles );
+        // Statewide multi-shop visibility controlled via Roles Manager (view_all_shops)
+        $is_admin = function_exists( 'sywat_can_view_all_shops' )
+            ? sywat_can_view_all_shops()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
+
+        $can_lock_lines = function_exists( 'sywat_can_lock_lines' )
+            ? sywat_can_lock_lines()
+            : $is_admin;
+
+        $can_export_scores = function_exists( 'sywat_can_export_scores' )
+            ? sywat_can_export_scores()
+            : $is_admin;
+
         $can_manage_tournaments = function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments();
         $can_register_shooters  = function_exists( 'sywat_can_register_shooters' )
             ? sywat_can_register_shooters()
@@ -218,6 +215,8 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
         return array(
             'can_edit'               => $can_edit,
             'is_admin'               => $is_admin,
+            'can_lock_lines'         => $can_lock_lines,
+            'can_export_scores'      => $can_export_scores,
             'can_manage_tournaments' => $can_manage_tournaments,
             'can_register_shooters'  => $can_register_shooters,
             'can_access_desk'        => $can_access_desk,
@@ -258,8 +257,8 @@ if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
         global $wpdb;
 
         $active_t_slug = sanitize_title( $selected_tournament );
-        $registrations = array();
 
+        $registrations = array();
         if ( $active_t_slug !== '' ) {
             $results = $wpdb->get_results(
                 $wpdb->prepare(
@@ -267,7 +266,6 @@ if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
                     $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
                 )
             );
-
             if ( is_array( $results ) ) {
                 foreach ( $results as $row ) {
                     $reg_data = maybe_unserialize( $row->option_value );
@@ -276,7 +274,6 @@ if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
                     }
                 }
             }
-
             wp_cache_delete( 'sywat_scores_' . $active_t_slug, 'options' );
         }
 
@@ -294,9 +291,7 @@ if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
         if ( ! empty( $lines ) && is_array( $lines ) ) {
             foreach ( $lines as $idx => $line ) {
                 $idx_str    = (string) $idx;
-                $raw_title  = ( is_array( $line ) && ! empty( $line['name'] ) )
-                    ? (string) $line['name']
-                    : trim( ( is_array( $line ) && isset( $line['day'] ) ? $line['day'] : '' ) . ' ' . ( is_array( $line ) && isset( $line['time'] ) ? $line['time'] : '' ) );
+                $raw_title  = ( is_array( $line ) && ! empty( $line['name'] ) ) ? (string) $line['name'] : trim( ( is_array( $line ) && isset( $line['day'] ) ? $line['day'] : '' ) . ' ' . ( is_array( $line ) && isset( $line['time'] ) ? $line['time'] : '' ) );
                 $weight     = 50;
 
                 if ( stripos( $raw_title, 'Sat' ) !== false ) {
