@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Action Handlers
  * Path: includes/scores/scores-actions.php
- * Description: Isolated per-archer JSON AJAX autosave endpoints (admin-ajax.php primary + template_redirect fallback) serialized with per-tournament MySQL advisory locks and explicit object-cache invalidation to eliminate multi-scorekeeper and rapid-tabbing overwrites, line lock toggles for the Line Score Tracker, and inline validation feedback when CSV export is requested with no locked lines.
+ * Description: Isolated per-archer JSON AJAX autosave endpoints (admin-ajax.php primary + template_redirect fallback) serialized with per-tournament MySQL advisory locks and explicit object-cache invalidation to eliminate multi-scorekeeper and rapid-tabbing overwrites, Roles Manager capability-gated line lock toggles (sywat_can_lock_lines) for the Line Score Tracker, and inline validation feedback when CSV export (sywat_can_export_scores) is requested with no locked lines.
  * Compliance: Pure action layer — zero output at include time, atomic per-tournament advisory locking + object cache invalidation on option read-modify-write, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 11.4.0
+ * Version: 11.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -50,12 +50,12 @@ if ( ! function_exists( 'sywat_scores_handle_ajax_autosave' ) ) {
         if ( '' !== $score_str && ( intval( $score_str ) < 0 || intval( $score_str ) > 300 ) ) {
             wp_send_json_error( array( 'message' => 'Score out of range (0-300)' ), 400 );
         }
+
         if ( '' !== $x_str && ( intval( $x_str ) < 0 || intval( $x_str ) > 60 ) ) {
             wp_send_json_error( array( 'message' => 'X count out of range (0-60)' ), 400 );
         }
 
         global $wpdb;
-
         $active_t_slug = sanitize_title( $tourn_name );
         $opt_key       = 'sywat_t_' . $active_t_slug . '_' . $clean_id;
         $scores_key    = 'sywat_scores_' . $active_t_slug;
@@ -140,15 +140,14 @@ if ( ! function_exists( 'sywat_scores_handle_ajax_autosave' ) ) {
  *
  * @param string $selected_tournament Active tournament name.
  * @param string $selected_line_idx   Active shooting line index or 'all'.
- * @param bool   $is_admin            Whether current user has score administrative privileges.
+ * @param bool   $is_admin            Legacy fallback flag for score administrative privileges.
  * @param array  $locked_lines        Map of locked line indices (passed by reference).
  * @param bool   $current_view_locked Whether active single-line view is locked (passed by reference).
  * @return string                     Formatted alert banner HTML or empty string.
  */
 if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
     function sywat_scores_handle_batch_actions( $selected_tournament, $selected_line_idx, $is_admin, &$locked_lines, &$current_view_locked ) {
-        $notice = '';
-
+        $notice         = '';
         $is_valid_nonce = ( isset( $_POST['sywat_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ), 'sywat_scores_action' ) );
         $action         = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
 
@@ -161,8 +160,12 @@ if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
 
             // Action: Export CSV requested with no locked lines (early exporter returned without streaming)
             if ( 'export_csv' === $action ) {
-                if ( ! $is_admin ) {
-                    $notice = '<div class="sywat-alert sywat-alert-danger">Access denied. Administrator or Shop Manager privileges required to export CSV.</div>';
+                $can_export = function_exists( 'sywat_can_export_scores' )
+                    ? sywat_can_export_scores()
+                    : $is_admin;
+
+                if ( ! $can_export ) {
+                    $notice = '<div class="sywat-alert sywat-alert-danger">Access denied. Score CSV export permission is required.</div>';
                 } elseif ( empty( $locked_lines ) ) {
                     $notice = '<div class="sywat-alert sywat-alert-danger">⚠️ At least one shooting line must be locked before exporting CSV.</div>';
                 }
@@ -170,8 +173,12 @@ if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
 
             // Action: Toggle Line Lock (from Line Score Tracker cards)
             if ( 'toggle_lock' === $action ) {
-                if ( ! $is_admin ) {
-                    $notice = '<div class="sywat-alert sywat-alert-danger">Access denied. Administrator privileges required to lock/unlock lines.</div>';
+                $can_lock = function_exists( 'sywat_can_lock_lines' )
+                    ? sywat_can_lock_lines()
+                    : $is_admin;
+
+                if ( ! $can_lock ) {
+                    $notice = '<div class="sywat-alert sywat-alert-danger">Access denied. Line lock/unlock permission is required.</div>';
                 } elseif ( 'all' === $selected_line_idx || '' === $selected_line_idx ) {
                     $notice = '<div class="sywat-alert sywat-alert-danger">Please select a specific shooting line to lock or unlock.</div>';
                 } else {
@@ -186,7 +193,6 @@ if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
                     delete_option( 'sywat_locks_' . $active_t_slug );
                     add_option( 'sywat_locks_' . $active_t_slug, $locked_lines, '', 'no' );
                     wp_cache_delete( 'sywat_locks_' . $active_t_slug, 'options' );
-
                     update_option( 'sywat_current_tournament', $selected_tournament, false );
                     $current_view_locked = ! empty( $locked_lines[ $selected_line_idx ] );
                 }
@@ -204,8 +210,7 @@ add_action( 'wp_ajax_sywat_autosave_single_score', 'sywat_scores_handle_ajax_aut
 add_action(
     'template_redirect',
     function () {
-        if ( 'POST' !== ( isset( $_SERVER['REQUEST_METHOD'] ) ? $_SERVER['REQUEST_METHOD'] : '' )
-            || ! isset( $_POST['sywat_action'] ) || 'autosave_single_score' !== $_POST['sywat_action'] ) {
+        if ( 'POST' !== ( isset( $_SERVER['REQUEST_METHOD'] ) ? $_SERVER['REQUEST_METHOD'] : '' ) || ! isset( $_POST['sywat_action'] ) || 'autosave_single_score' !== $_POST['sywat_action'] ) {
             return;
         }
         sywat_scores_handle_ajax_autosave();
