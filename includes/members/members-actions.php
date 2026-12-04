@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member & Board Action Handling & AJAX Batch Engines
  * Path: includes/members/members-actions.php
- * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools, transferring standalone primary accounts or linking unassigned pool archers into household rosters, profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, Roles Manager capability-gated role/shop/board mutations with administrator privilege-escalation protection, automated bi-directional board position role-syncing and board role preservation during profile edits, high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
- * Compliance: Zero visual HTML layout templates. Returns standardized alert notices and sets preview data globals. Omitted closing PHP tag.
+ * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools (with autoload = false), transferring standalone primary accounts or linking unassigned pool archers into household rosters (with autoload = false), profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, Roles Manager capability-gated role/shop/board mutations with administrator privilege-escalation protection, automated bi-directional board position role-syncing and board role preservation during profile edits, high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
+ * Compliance: Zero visual HTML layout templates, autoload = false on all option writes, omitted closing PHP tag. Returns standardized alert notices and sets preview data globals.
  * Author: SYWAT Archery
- * Version: 5.3.0
+ * Version: 5.3.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -780,7 +780,7 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                 $dep_name = ( $dep && isset( $dep['first_name'] ) ) ? $dep['first_name'] . ' ' . $dep['last_name'] : 'Family member';
 
                 if ( $dep ) {
-                    // Store in unassigned pool option to prevent data loss
+                    // Store in unassigned pool option to prevent data loss (autoload = false)
                     $unassigned_pool = get_option( 'sywat_unassigned_archers', array() );
                     if ( ! is_array( $unassigned_pool ) ) {
                         $unassigned_pool = array();
@@ -788,7 +788,7 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                     $dep['unlinked_from_head_id'] = $primary_user_id;
                     $dep['unlinked_date']         = current_time( 'mysql' );
                     $unassigned_pool[ $system_id ] = $dep;
-                    update_option( 'sywat_unassigned_archers', $unassigned_pool );
+                    update_option( 'sywat_unassigned_archers', $unassigned_pool, false );
                 }
 
                 if ( function_exists( 'sywat_unlink_household_dependent' ) ) {
@@ -966,9 +966,9 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                             return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $res->get_error_message() ) . '</div>';
                         }
 
-                        // Clean up unassigned pool record
+                        // Clean up unassigned pool record (autoload = false)
                         unset( $unassigned_pool[ $target_system_id ] );
-                        update_option( 'sywat_unassigned_archers', $unassigned_pool );
+                        update_option( 'sywat_unassigned_archers', $unassigned_pool, false );
                         delete_transient( 'sywat_member_directory_index_cache' );
 
                         return sprintf(
