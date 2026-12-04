@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Atomic Registration Store — On-Demand Install & Backfill Layer
  * Path: includes/reg-store/reg-store-install.php
- * Description: On-demand dbDelta() table installer and set-based transactional backfill engine for {$wpdb->prefix}sywat_registrations. Lazy-loaded only when schema installation or legacy tournament seeding is pending so zero DDL or migration code is parsed during live weekend requests.
+ * Description: On-demand dbDelta() table installer (including the idx_reg_id composite index for O(1) single-argument reg_id lookups and batch soft-deletes) and set-based transactional backfill engine for {$wpdb->prefix}sywat_registrations. Lazy-loaded only when schema installation or legacy tournament seeding is pending so zero DDL or migration code is parsed during live weekend requests.
  * Compliance: Pure install/migration layer — set-based multi-row SQL inserts inside explicit transactions, zero DB/option calls inside loops, post-commit option updates with autoload = false on dynamic maps, zero HTML/CSS/JS output, zero output at file-include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -25,7 +25,7 @@ if ( ! function_exists( 'sywat_reg_store_install_schema' ) ) {
             ? sywat_reg_store_table_name()
             : ( $wpdb->prefix . 'sywat_registrations' );
 
-        $schema_ver      = defined( 'SYWAT_REG_STORE_SCHEMA_VERSION' ) ? SYWAT_REG_STORE_SCHEMA_VERSION : '1.0.0';
+        $schema_ver      = defined( 'SYWAT_REG_STORE_SCHEMA_VERSION' ) ? SYWAT_REG_STORE_SCHEMA_VERSION : '1.1.0';
         $charset_collate = $wpdb->get_charset_collate();
 
         $sql = "CREATE TABLE {$table} (
@@ -50,6 +50,7 @@ if ( ! function_exists( 'sywat_reg_store_install_schema' ) ) {
             record_json longtext NOT NULL,
             PRIMARY KEY  (id),
             UNIQUE KEY uniq_tourn_reg (tournament_slug,reg_id),
+            KEY idx_reg_id (reg_id,is_deleted),
             KEY idx_tourn_line_status (tournament_slug,is_deleted,line_index,status,distance),
             KEY idx_shop_tourn (shop_id,tournament_slug,is_deleted),
             KEY idx_tourn_delta (tournament_slug,updated_at),
@@ -135,6 +136,8 @@ if ( ! function_exists( 'sywat_reg_store_bulk_insert_tuples' ) ) {
                 is_inc = VALUES(is_inc),
                 is_historical = VALUES(is_historical),
                 is_deleted = 0,
+                version = VALUES(version),
+                updated_at = VALUES(updated_at),
                 record_json = VALUES(record_json)";
 
             $inserted = $wpdb->query( $wpdb->prepare( $sql, $values ) );
@@ -181,18 +184,16 @@ if ( ! function_exists( 'sywat_reg_store_backfill_active_tournaments' ) ) {
             if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) ) {
                 continue;
             }
-
             $clean_name = trim( (string) $t_name );
             $t_slug     = sanitize_title( $clean_name );
             if ( $t_slug === '' || isset( $slug_to_name[ $t_slug ] ) ) {
                 continue;
             }
-
-            $slug_to_name[ $t_slug ]                            = $clean_name;
-            $like_clauses[]                                     = 'option_name LIKE %s';
-            $like_params[]                                      = $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%';
+            $slug_to_name[ $t_slug ]                              = $clean_name;
+            $like_clauses[]                                       = 'option_name LIKE %s';
+            $like_params[]                                        = $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%';
             $master_opt_names[ 'sywat_registrations_' . $t_slug ] = $t_slug;
-            $seeded_map[ $t_slug ]                              = 1;
+            $seeded_map[ $t_slug ]                                = 1;
         }
 
         $tuples = array();
@@ -237,7 +238,6 @@ if ( ! function_exists( 'sywat_reg_store_backfill_active_tournaments' ) ) {
                     $opt_name   = isset( $m_row->option_name ) ? (string) $m_row->option_name : '';
                     $t_slug     = isset( $master_opt_names[ $opt_name ] ) ? $master_opt_names[ $opt_name ] : '';
                     $tourn_name = ( $t_slug !== '' && isset( $slug_to_name[ $t_slug ] ) ) ? $slug_to_name[ $t_slug ] : '';
-
                     if ( $t_slug === '' || $tourn_name === '' ) {
                         continue;
                     }
