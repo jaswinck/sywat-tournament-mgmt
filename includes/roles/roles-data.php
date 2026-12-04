@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Data Layer
  * Path: includes/roles/roles-data.php
- * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps), resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and exposes the read-only portal data bundle.
- * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero output at include time, omitted closing PHP tag.
+ * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups using the canonical capability keys consumed by includes/core/class-sywat-permissions.php, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps) aligned with includes/auth/sywat-auth-views.php, resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and reads/writes the canonical sywat_role_permissions option (autoload = false) with automatic cache invalidation.
+ * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero hardcoded page paths, autoload = false on all option writes, zero output at include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.2
+ * Version: 1.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -15,6 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
     /**
      * Master registry of SYWAT feature capabilities grouped in plain English.
+     * Keys match includes/core/class-sywat-permissions.php 1:1 so saved changes take effect immediately.
      * The 'advanced_migration' group is rendered inside a collapsed drawer in the UI.
      * Future modules can self-register via the 'sywat_roles_capability_registry' filter.
      *
@@ -34,19 +35,19 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'tournament_day'            => array(
                 'label' => 'Tournament Day Operations',
                 'caps'  => array(
-                    'view_volunteer_hub'  => array(
+                    'view_volunteer_hub' => array(
                         'label'       => 'View Volunteer Hub',
                         'description' => 'Open the live Volunteer Hub line-status monitor.',
                     ),
-                    'register_shooters'   => array(
+                    'register_shooters'  => array(
                         'label'       => 'Register Shooters',
                         'description' => 'Register archers over the phone or in person, and upload registration spreadsheets.',
                     ),
-                    'access_checkin_desk' => array(
+                    'checkin_archers'    => array(
                         'label'       => 'Check In Archers',
                         'description' => 'Run the Check-In Desk, clear balances, and process walk-in archers.',
                     ),
-                    'manage_waitlists'    => array(
+                    'manage_waitlists'   => array(
                         'label'       => 'Manage Waitlists',
                         'description' => 'Promote, move, or remove waitlisted archers and adjust family caps.',
                     ),
@@ -55,7 +56,7 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'scoring_results'           => array(
                 'label' => 'Scoring & Results',
                 'caps'  => array(
-                    'edit_scores'        => array(
+                    'enter_scores'       => array(
                         'label'       => 'Enter & Edit Scores',
                         'description' => 'Open the Enter Scores screen and record archer scores.',
                     ),
@@ -72,23 +73,23 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'tournaments_seasons_shops' => array(
                 'label' => 'Tournaments, Seasons & Shops',
                 'caps'  => array(
-                    'manage_tournaments'     => array(
+                    'manage_tournaments' => array(
                         'label'       => 'Manage Tournaments & Rosters',
                         'description' => 'Create or edit tournaments, set up shooting lines, print rosters, and generate invoices.',
                     ),
-                    'manage_seasons'         => array(
+                    'manage_seasons'     => array(
                         'label'       => 'Manage Seasons',
                         'description' => 'Create, edit, and archive competitive seasons and Best-N standings rules.',
                     ),
-                    'push_weekend_standings' => array(
+                    'push_standings'     => array(
                         'label'       => 'Publish Weekend Standings',
                         'description' => 'Push recorded tournament scores to the public Season Standings leaderboard.',
                     ),
-                    'manage_own_shop'        => array(
+                    'manage_own_shop'    => array(
                         'label'       => 'Manage Assigned Shop Profile',
                         'description' => 'Update contact info, line templates, and staff for their assigned shop.',
                     ),
-                    'manage_all_shops'       => array(
+                    'manage_all_shops'   => array(
                         'label'       => 'Manage All Shops & Clubs',
                         'description' => 'Add, edit, or remove any archery shop or club statewide.',
                     ),
@@ -97,15 +98,15 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'members_board'             => array(
                 'label' => 'Members & Board',
                 'caps'  => array(
-                    'view_own_profile' => array(
+                    'view_members'        => array(
                         'label'       => 'View Own Profile & Household',
                         'description' => 'Access their personal Household Profile page.',
                     ),
-                    'manage_members'   => array(
+                    'create_edit_members' => array(
                         'label'       => 'Manage Member Directory',
                         'description' => 'View the Member Directory, add accounts, and edit member profiles.',
                     ),
-                    'manage_board'     => array(
+                    'manage_board'        => array(
                         'label'       => 'Manage Board of Directors',
                         'description' => 'Assign, edit, or remove TFAA Board Officer and Field Governor listings.',
                     ),
@@ -115,37 +116,37 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
                 'label'    => 'Advanced Settings & Temporary Cutover Tools',
                 'advanced' => true,
                 'caps'     => array(
-                    'manage_styles_rules'  => array(
+                    'manage_shooting_styles' => array(
                         'label'       => 'Manage Shooting Styles & Rules',
                         'description' => 'Edit NFAA/TFAA divisions, shooting styles, and eligibility rules.',
                     ),
-                    'manage_pricing'       => array(
+                    'manage_pricing'         => array(
                         'label'       => 'Manage Pricing & Round Formats',
                         'description' => 'Set entry fees, family caps, promoter discounts, and round formats.',
                     ),
-                    'assign_member_roles'  => array(
+                    'assign_member_roles'    => array(
                         'label'       => 'Assign Member Roles & Shops',
                         'description' => 'Change user access roles, transfer households, and assign host shops.',
                     ),
-                    'manage_roles'         => array(
+                    'manage_roles'           => array(
                         'label'       => 'Manage Roles & Permissions',
                         'description' => 'Access this Roles & Permissions screen to edit roles and permissions.',
                     ),
-                    'export_scores_csv'    => array(
+                    'export_scores_csv'      => array(
                         'label'       => 'Export Scores CSV (Temporary)',
                         'description' => 'Download locked tournament scorecards as a CSV spreadsheet during cutover.',
                     ),
-                    'sync_tfaa_links'      => array(
+                    'sync_tfaa_scores'       => array(
                         'label'       => 'Sync TFAA Links & Scores (Temporary)',
                         'description' => 'Pull tournament links and scores from the legacy TFAA site during cutover.',
                     ),
-                    'import_history'       => array(
+                    'import_tfaa_history'    => array(
                         'label'       => 'Import TFAA History (Temporary)',
                         'description' => 'Run the Historical TFAA Importer tool during cutover.',
                     ),
-                    'import_reset_members' => array(
+                    'import_reset_members'   => array(
                         'label'       => 'Import / Reset Members (Temporary)',
-                        'description' => 'Run bulk member imports, reconciliation, and test-data resets during cutover.',
+                        'description' => 'Run bulk member imports, profile updates, and test-data resets during cutover.',
                     ),
                 ),
             ),
@@ -158,6 +159,7 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
 if ( ! function_exists( 'sywat_roles_get_menu_registry' ) ) {
     /**
      * Registry of SYWAT top navigation bar items mapped to their governing capabilities.
+     * Keys match includes/auth/sywat-auth-views.php and includes/core/class-sywat-permissions.php 1:1.
      * Future modules can self-register via the 'sywat_roles_menu_registry' filter.
      *
      * @return array
@@ -167,70 +169,86 @@ if ( ! function_exists( 'sywat_roles_get_menu_registry' ) ) {
             'tournaments' => array(
                 'label' => 'Tournaments Dropdown',
                 'items' => array(
-                    'nav_manage_tournaments' => array(
-                        'label'       => 'Manage Tournaments',
+                    'tourn_schedule' => array(
+                        'label'       => 'Season Schedule',
+                        'description' => 'Public Season Schedule link.',
+                        'always_show' => true,
+                        'caps'        => array(),
+                    ),
+                    'tourn_results'  => array(
+                        'label'       => 'Results & Standings',
+                        'description' => 'Public Results & Standings link.',
+                        'always_show' => true,
+                        'caps'        => array(),
+                    ),
+                    'tourn_portal'   => array(
+                        'label'       => 'Tournament Portal',
                         'description' => 'Link to Manage Tournaments portal.',
                         'caps'        => array( 'manage_tournaments' ),
                     ),
-                    'nav_volunteer_hub'      => array(
-                        'label'       => 'Volunteer Hub',
-                        'description' => 'Link to Volunteer Hub monitor.',
-                        'caps'        => array( 'view_volunteer_hub' ),
+                    'tourn_desk'     => array(
+                        'label'       => 'Check-In & Scores',
+                        'description' => 'Direct link to Check-In Desk for non-manager desk staff.',
+                        'caps'        => array( 'checkin_archers' ),
+                        'hide_if'     => array( 'manage_tournaments' ),
                     ),
-                    'nav_register_shooters'  => array(
-                        'label'       => 'Register Shooters',
-                        'description' => 'Link to staff Register Shooters portal.',
-                        'caps'        => array( 'register_shooters' ),
-                    ),
-                    'nav_checkin_desk'       => array(
-                        'label'       => 'Check In Archers',
-                        'description' => 'Link to Check-In Desk portal.',
-                        'caps'        => array( 'access_checkin_desk' ),
-                    ),
-                    'nav_enter_scores'       => array(
+                    'tourn_scores'   => array(
                         'label'       => 'Enter Scores',
-                        'description' => 'Link to Score Entry portal.',
-                        'caps'        => array( 'edit_scores' ),
-                    ),
-                    'nav_seasons'            => array(
-                        'label'       => 'Manage Seasons',
-                        'description' => 'Link to Seasons configuration tab.',
-                        'caps'        => array( 'manage_seasons' ),
+                        'description' => 'Direct link to Enter Scores for score-only staff.',
+                        'caps'        => array( 'enter_scores' ),
+                        'hide_if'     => array( 'manage_tournaments', 'checkin_archers' ),
                     ),
                 ),
             ),
             'admin'       => array(
                 'label' => 'Administration Dropdown',
                 'items' => array(
-                    'nav_manage_members' => array(
-                        'label'       => 'Manage Members',
-                        'description' => 'Link to Member Directory & Management.',
-                        'caps'        => array( 'manage_members' ),
+                    'admin_members'         => array(
+                        'label'       => 'Member Directory',
+                        'description' => 'Link to Member Directory & Board Management.',
+                        'caps'        => array( 'create_edit_members', 'manage_board' ),
                     ),
-                    'nav_manage_board'   => array(
-                        'label'       => 'Board of Directors',
-                        'description' => 'Link to Board of Directors management.',
-                        'caps'        => array( 'manage_board' ),
+                    'admin_shooting_styles' => array(
+                        'label'       => 'Shooting Styles & Rules',
+                        'description' => 'Link to Shooting Styles & Rules configuration.',
+                        'caps'        => array( 'manage_shooting_styles' ),
                     ),
-                    'nav_manage_roles'   => array(
+                    'admin_pricing'         => array(
+                        'label'       => 'Pricing & Round Formats',
+                        'description' => 'Link to Pricing & Round Formats configuration.',
+                        'caps'        => array( 'manage_pricing' ),
+                    ),
+                    'admin_history_import'  => array(
+                        'label'       => 'Import TFAA History',
+                        'description' => 'Link to Historical TFAA Importer.',
+                        'caps'        => array( 'import_tfaa_history' ),
+                    ),
+                    'admin_roles'           => array(
                         'label'       => 'Roles & Permissions',
                         'description' => 'Link to this Roles & Permissions Manager.',
                         'caps'        => array( 'manage_roles' ),
-                    ),
-                    'nav_import_history' => array(
-                        'label'       => 'Import TFAA History',
-                        'description' => 'Link to Historical TFAA Importer.',
-                        'caps'        => array( 'import_history' ),
                     ),
                 ),
             ),
             'shops'       => array(
                 'label' => 'Shops & Clubs Dropdown',
                 'items' => array(
-                    'nav_manage_shops' => array(
-                        'label'       => 'Manage Shops & Clubs',
-                        'description' => 'Link to Shops & Clubs management.',
-                        'caps'        => array( 'manage_own_shop', 'manage_all_shops' ),
+                    'shops_my_profile'       => array(
+                        'label'       => 'My Shop / Club Profile',
+                        'description' => 'Direct link to assigned shop profile for shop managers.',
+                        'caps'        => array( 'manage_own_shop' ),
+                        'hide_if'     => array( 'manage_all_shops' ),
+                    ),
+                    'shops_manage_all'       => array(
+                        'label'       => 'Shops & Clubs Management',
+                        'description' => 'Link to statewide Shops & Clubs management.',
+                        'caps'        => array( 'manage_all_shops' ),
+                    ),
+                    'shops_public_directory' => array(
+                        'label'       => 'Public Directory',
+                        'description' => 'Public Shops & Clubs directory link.',
+                        'always_show' => true,
+                        'caps'        => array(),
                     ),
                 ),
             ),
@@ -245,7 +263,7 @@ if ( ! function_exists( 'sywat_roles_derive_menus_from_caps' ) ) {
      * Automatically derive SYWAT top-bar menu visibility from a role's checked capabilities.
      *
      * @param array $role_caps Map of capability_key => 0|1 for a single role.
-     * @return array           Map of menu_key => 0|1.
+     * @return array           Map of canonical menu_key => 0|1.
      */
     function sywat_roles_derive_menus_from_caps( $role_caps ) {
         $role_caps     = is_array( $role_caps ) ? $role_caps : array();
@@ -257,6 +275,26 @@ if ( ! function_exists( 'sywat_roles_derive_menus_from_caps' ) ) {
                 continue;
             }
             foreach ( $group_data['items'] as $menu_key => $menu_meta ) {
+                if ( ! empty( $menu_meta['always_show'] ) ) {
+                    $derived[ $menu_key ] = 1;
+                    continue;
+                }
+
+                $hidden = false;
+                if ( ! empty( $menu_meta['hide_if'] ) && is_array( $menu_meta['hide_if'] ) ) {
+                    foreach ( $menu_meta['hide_if'] as $sup_cap ) {
+                        if ( ! empty( $role_caps[ $sup_cap ] ) ) {
+                            $hidden = true;
+                            break;
+                        }
+                    }
+                }
+
+                if ( $hidden ) {
+                    $derived[ $menu_key ] = 0;
+                    continue;
+                }
+
                 $allowed  = 0;
                 $req_caps = ! empty( $menu_meta['caps'] ) && is_array( $menu_meta['caps'] ) ? $menu_meta['caps'] : array();
                 foreach ( $req_caps as $cap_key ) {
@@ -275,22 +313,21 @@ if ( ! function_exists( 'sywat_roles_derive_menus_from_caps' ) ) {
 
 if ( ! function_exists( 'sywat_roles_get_redirect_options' ) ) {
     /**
-     * Allowed post-login landing page destinations.
+     * Allowed post-login landing page destinations (keys align with sywat_page_url()).
      * Future modules can self-register via the 'sywat_roles_redirect_options' filter.
      *
      * @return array
      */
     function sywat_roles_get_redirect_options() {
         $options = array(
-            'home'               => 'Site Home Page',
-            'manage_tournaments' => 'Tournament Portal (Manage Tournaments)',
-            'volunteer_hub'      => 'Volunteer Hub',
-            'desk'               => 'Check-In Desk',
-            'register'           => 'Register Shooters',
-            'enter_scores'       => 'Enter Scores',
-            'member_profile'     => 'My Household Profile',
-            'manage_members'     => 'Manage Members',
-            'manage_shops'       => 'Manage Shops & Clubs',
+            'home'                => 'Site Home Page',
+            'after_login_manager' => 'Tournament Portal (Manage Tournaments)',
+            'volunteer_hub'       => 'Volunteer Hub',
+            'after_login_shop'    => 'Check-In Desk',
+            'register'            => 'Register Shooters',
+            'enter_scores'        => 'Enter Scores',
+            'member_directory'    => 'Member Directory / Household Profile',
+            'manage_shops'        => 'Manage Shops & Clubs',
         );
 
         return apply_filters( 'sywat_roles_redirect_options', $options );
@@ -400,74 +437,77 @@ if ( ! function_exists( 'sywat_roles_get_factory_defaults' ) ) {
             $caps = array_fill_keys( $all_cap_keys, 0 );
 
             if ( in_array( $slug, $full_admin_roles, true ) ) {
-                $caps = array_fill_keys( $all_cap_keys, 1 );
-                $login_redirects[ $slug ] = 'manage_tournaments';
+                $caps                     = array_fill_keys( $all_cap_keys, 1 );
+                $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( in_array( $slug, $exec_board_roles, true ) ) {
                 foreach ( $all_cap_keys as $k ) {
                     if ( ! in_array( $k, array( 'manage_roles', 'assign_member_roles', 'import_reset_members' ), true ) ) {
                         $caps[ $k ] = 1;
                     }
                 }
-                $login_redirects[ $slug ] = 'manage_tournaments';
+                $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( in_array( $slug, $officer_roles, true ) ) {
                 $grant = array(
                     'view_volunteer_hub',
                     'register_shooters',
-                    'access_checkin_desk',
+                    'checkin_archers',
                     'manage_waitlists',
-                    'edit_scores',
-                    'view_own_profile',
-                    'manage_members',
+                    'enter_scores',
+                    'lock_unlock_lines',
+                    'export_scores_csv',
+                    'quick_edit_results',
+                    'manage_tournaments',
+                    'view_members',
                 );
+                if ( $slug === 'tfaa_secretary' ) {
+                    $grant[] = 'create_edit_members';
+                }
                 if ( $slug === 'tfaa_field_governor' ) {
                     $grant[] = 'view_all_shops';
-                    $grant[] = 'manage_tournaments';
-                    $grant[] = 'lock_unlock_lines';
-                    $grant[] = 'export_scores_csv';
+                    $grant[] = 'manage_own_shop';
                 }
                 foreach ( $grant as $k ) {
                     if ( isset( $caps[ $k ] ) ) {
                         $caps[ $k ] = 1;
                     }
                 }
-                $login_redirects[ $slug ] = ( $slug === 'tfaa_field_governor' ) ? 'manage_tournaments' : 'volunteer_hub';
+                $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( $slug === 'sywat_shop_manager' ) {
                 $grant = array(
                     'view_volunteer_hub',
                     'register_shooters',
-                    'access_checkin_desk',
+                    'checkin_archers',
                     'manage_waitlists',
-                    'edit_scores',
+                    'enter_scores',
                     'lock_unlock_lines',
                     'export_scores_csv',
                     'quick_edit_results',
                     'manage_tournaments',
                     'manage_own_shop',
-                    'view_own_profile',
-                    'manage_members',
+                    'view_members',
                 );
                 foreach ( $grant as $k ) {
                     if ( isset( $caps[ $k ] ) ) {
                         $caps[ $k ] = 1;
                     }
                 }
-                $login_redirects[ $slug ] = 'manage_tournaments';
+                $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( $slug === 'sywat_shop_user' ) {
                 $grant = array(
                     'view_volunteer_hub',
-                    'register_shooters',
-                    'access_checkin_desk',
-                    'edit_scores',
-                    'view_own_profile',
+                    'checkin_archers',
+                    'enter_scores',
+                    'quick_edit_results',
+                    'view_members',
                 );
                 foreach ( $grant as $k ) {
                     if ( isset( $caps[ $k ] ) ) {
                         $caps[ $k ] = 1;
                     }
                 }
-                $login_redirects[ $slug ] = 'desk';
+                $login_redirects[ $slug ] = 'after_login_shop';
             } else {
-                $caps['view_own_profile'] = 1;
+                $caps['view_members']     = 1;
                 $login_redirects[ $slug ] = 'home';
             }
 
@@ -486,15 +526,15 @@ if ( ! function_exists( 'sywat_roles_get_factory_defaults' ) ) {
 
 if ( ! function_exists( 'sywat_roles_get_matrix' ) ) {
     /**
-     * Retrieve the saved Roles & Permissions matrix, auto-seeding from factory defaults if empty.
+     * Retrieve the canonical sywat_role_permissions matrix, auto-seeding from factory defaults if empty.
      *
      * @return array
      */
     function sywat_roles_get_matrix() {
-        $matrix = get_option( 'sywat_roles_permissions_matrix', null );
+        $matrix = get_option( 'sywat_role_permissions', null );
         if ( ! is_array( $matrix ) || empty( $matrix['capabilities'] ) ) {
             $matrix = sywat_roles_get_factory_defaults();
-            update_option( 'sywat_roles_permissions_matrix', $matrix, false );
+            update_option( 'sywat_role_permissions', $matrix, false );
         }
         return $matrix;
     }
@@ -502,14 +542,17 @@ if ( ! function_exists( 'sywat_roles_get_matrix' ) ) {
 
 if ( ! function_exists( 'sywat_roles_save_matrix' ) ) {
     /**
-     * Persist the Roles & Permissions matrix and clear option cache.
+     * Persist the canonical sywat_role_permissions matrix (autoload = false) and flush runtime permission caches.
      *
      * @param array $matrix Updated matrix payload.
      * @return bool
      */
     function sywat_roles_save_matrix( $matrix ) {
-        $saved = update_option( 'sywat_roles_permissions_matrix', $matrix, false );
-        wp_cache_delete( 'sywat_roles_permissions_matrix', 'options' );
+        $saved = update_option( 'sywat_role_permissions', $matrix, false );
+        wp_cache_delete( 'sywat_role_permissions', 'options' );
+        if ( function_exists( 'sywat_flush_role_permissions_cache' ) ) {
+            sywat_flush_role_permissions_cache();
+        }
         return $saved;
     }
 }
@@ -521,7 +564,7 @@ if ( ! function_exists( 'sywat_roles_get_portal_data' ) ) {
      * @return array
      */
     function sywat_roles_get_portal_data() {
-        $page_url = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'manage_roles' ) : home_url( '/sywat-manage-roles/' );
+        $page_url = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'manage_roles' ) : '';
 
         return array(
             'roles'            => sywat_roles_get_managed_roles(),
