@@ -2,10 +2,10 @@
 /**
  * POC Sub-Module: TFAA Gender & Pro Status Reconciliation Engine
  * Path: includes/members/reconcile/tfaa-reconcile-engine.php
- * Description: Enterprise-scalable, transaction-batched POC utility comparing synced TFAA shooter records (sywat_shooter_genders_cache and tournament master registration batches) against the unified Member Directory (Primary Heads, Household Dependents, and Unassigned Pool) to backfill missing gender/pro attributes and surface unmatched TFAA names with server-side pagination.
- * Compliance: Zero HTML layout templates, zero O(N^2) loops, scalar ID verification in batch writes, explicit MySQL transaction batching with cache suspension, omitted closing PHP tag. Self-contained for clean removal post-POC.
+ * Description: Enterprise-scalable, transaction-batched POC utility comparing synced TFAA shooter records (sywat_shooter_genders_cache and active registration records from the indexed {$wpdb->prefix}sywat_registrations InnoDB store with legacy wp_options fallback) against the unified Member Directory (Primary Heads, Household Dependents, and Unassigned Pool) to backfill missing gender/pro attributes and surface unmatched TFAA names with server-side pagination.
+ * Compliance: Zero HTML layout templates, zero O(N^2) loops, indexed InnoDB store reads, scalar ID verification in batch writes, explicit MySQL transaction batching with cache suspension, omitted closing PHP tag. Self-contained for clean removal post-POC.
  * Author: SYWAT Archery
- * Version: 1.1.0
+ * Version: 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -58,58 +58,78 @@ if ( ! function_exists( 'sywat_reconcile_build_datasets' ) ) {
         }
         unset( $gender_cache );
 
-        // Single indexed query against tournament master registration batches (sywat_registrations_*)
-        $master_reg_rows = $wpdb->get_col(
-            $wpdb->prepare(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $wpdb->esc_like( 'sywat_registrations_' ) . '%'
-            )
-        );
-
-        if ( ! empty( $master_reg_rows ) && is_array( $master_reg_rows ) ) {
-            foreach ( $master_reg_rows as $raw_batch ) {
-                $batch = maybe_unserialize( $raw_batch );
-                if ( ! is_array( $batch ) ) continue;
-
-                foreach ( $batch as $reg ) {
-                    if ( ! is_array( $reg ) || empty( $reg['name'] ) ) continue;
-
-                    $raw_name = trim( (string) $reg['name'] );
-                    $norm_key = sywat_reconcile_normalize_name( $raw_name );
-                    if ( $norm_key === '' ) continue;
-
-                    $r_type   = isset( $reg['type'] ) ? strtolower( trim( (string) $reg['type'] ) ) : '';
-                    $r_style  = isset( $reg['style'] ) ? trim( (string) $reg['style'] ) : '';
-                    $r_gender = isset( $reg['gender'] ) ? strtolower( trim( (string) $reg['gender'] ) ) : '';
-                    $is_guest = ( $r_type === 'guest' || stripos( $r_style, 'guest' ) !== false || stripos( $raw_name, '[GUEST]' ) !== false );
-                    $is_pro   = ( ! $is_guest && stripos( $r_style, 'pro' ) !== false );
-
-                    if ( ! isset( $tfaa_pool[ $norm_key ] ) ) {
-                        if ( $is_guest ) continue;
-
-                        $clean_title = trim( preg_replace( '/\[.*?\]/', '', $raw_name ) );
-                        $tfaa_pool[ $norm_key ] = array(
-                            'norm_name'    => $norm_key,
-                            'display_name' => $clean_title !== '' ? $clean_title : ucwords( $norm_key ),
-                            'gender'       => ( $r_gender === 'male' || $r_gender === 'female' ) ? $r_gender : '',
-                            'is_pro'       => $is_pro ? 'yes' : 'no',
-                        );
-                    } elseif ( ! $is_guest ) {
-                        $clean_title = trim( preg_replace( '/\[.*?\]/', '', $raw_name ) );
-                        if ( $clean_title !== '' ) {
-                            $tfaa_pool[ $norm_key ]['display_name'] = $clean_title;
-                        }
-                        if ( $tfaa_pool[ $norm_key ]['gender'] === '' && ( $r_gender === 'male' || $r_gender === 'female' ) ) {
-                            $tfaa_pool[ $norm_key ]['gender'] = $r_gender;
-                        }
-                        if ( $is_pro ) {
-                            $tfaa_pool[ $norm_key ]['is_pro'] = 'yes';
-                        }
-                    }
-                }
-                unset( $batch );
+        $ingest_reg_record = function( $reg ) use ( &$tfaa_pool ) {
+            if ( ! is_array( $reg ) || empty( $reg['name'] ) ) {
+                return;
             }
-            unset( $master_reg_rows );
+
+            $raw_name = trim( (string) $reg['name'] );
+            $norm_key = sywat_reconcile_normalize_name( $raw_name );
+            if ( $norm_key === '' ) {
+                return;
+            }
+
+            $r_type   = isset( $reg['type'] ) ? strtolower( trim( (string) $reg['type'] ) ) : '';
+            $r_style  = isset( $reg['style'] ) ? trim( (string) $reg['style'] ) : '';
+            $r_gender = isset( $reg['gender'] ) ? strtolower( trim( (string) $reg['gender'] ) ) : '';
+            $is_guest = ( $r_type === 'guest' || stripos( $r_style, 'guest' ) !== false || stripos( $raw_name, '[GUEST]' ) !== false );
+            $is_pro   = ( ! $is_guest && stripos( $r_style, 'pro' ) !== false );
+
+            if ( ! isset( $tfaa_pool[ $norm_key ] ) ) {
+                if ( $is_guest ) {
+                    return;
+                }
+
+                $clean_title = trim( preg_replace( '/\[.*?\]/', '', $raw_name ) );
+                $tfaa_pool[ $norm_key ] = array(
+                    'norm_name'    => $norm_key,
+                    'display_name' => $clean_title !== '' ? $clean_title : ucwords( $norm_key ),
+                    'gender'       => ( $r_gender === 'male' || $r_gender === 'female' ) ? $r_gender : '',
+                    'is_pro'       => $is_pro ? 'yes' : 'no',
+                );
+            } elseif ( ! $is_guest ) {
+                $clean_title = trim( preg_replace( '/\[.*?\]/', '', $raw_name ) );
+                if ( $clean_title !== '' ) {
+                    $tfaa_pool[ $norm_key ]['display_name'] = $clean_title;
+                }
+                if ( $tfaa_pool[ $norm_key ]['gender'] === '' && ( $r_gender === 'male' || $r_gender === 'female' ) ) {
+                    $tfaa_pool[ $norm_key ]['gender'] = $r_gender;
+                }
+                if ( $is_pro ) {
+                    $tfaa_pool[ $norm_key ]['is_pro'] = 'yes';
+                }
+            }
+        };
+
+        // Primary Source: Indexed InnoDB registrations store (with legacy wp_options fallback)
+        if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+            $active_regs = sywat_reg_store_get_all_active_records();
+            if ( is_array( $active_regs ) ) {
+                foreach ( $active_regs as $reg ) {
+                    $ingest_reg_record( $reg );
+                }
+            }
+            unset( $active_regs );
+        } else {
+            $master_reg_rows = $wpdb->get_col(
+                $wpdb->prepare(
+                    "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $wpdb->esc_like( 'sywat_registrations_' ) . '%'
+                )
+            );
+
+            if ( ! empty( $master_reg_rows ) && is_array( $master_reg_rows ) ) {
+                foreach ( $master_reg_rows as $raw_batch ) {
+                    $batch = maybe_unserialize( $raw_batch );
+                    if ( ! is_array( $batch ) ) continue;
+
+                    foreach ( $batch as $reg ) {
+                        $ingest_reg_record( $reg );
+                    }
+                    unset( $batch );
+                }
+                unset( $master_reg_rows );
+            }
         }
 
         // Reuse preloaded flat directory archers when supplied
