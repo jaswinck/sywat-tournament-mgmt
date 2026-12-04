@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Action Handlers
  * Path: includes/roles/roles-actions.php
- * Description: Nonce-verified POST action processor for [sywat_manage_roles]. Handles unified single-role profile saves (saving feature capabilities and post-login redirect while automatically deriving matching SYWAT top-bar menu visibility via sywat_roles_derive_menus_from_caps), custom role creation with optional permission cloning, custom role deletion with assigned-user protection, and factory default resets.
- * Compliance: Pure action layer — zero visual HTML layout templates, zero output at include time, strict capability & nonce verification, omitted closing PHP tag.
+ * Description: Nonce-verified POST action processor for [sywat_manage_roles]. Handles unified single-role profile saves (saving feature capabilities and post-login redirect while automatically deriving matching SYWAT top-bar menu visibility via sywat_roles_derive_menus_from_caps), custom role creation with optional permission cloning and private-page read access, custom role deletion with assigned-user protection, and factory default resets—persisting exclusively to the canonical sywat_role_permissions option (autoload = false) and flushing runtime permission caches immediately.
+ * Compliance: Pure action layer — zero visual HTML layout templates, zero output at include time, strict capability & nonce verification, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -56,6 +56,18 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
         // Public WordPress site menus are identical for all visitors
         $matrix['wp_nav_menus'] = array();
 
+        $persist_matrix = function( $payload ) {
+            if ( function_exists( 'sywat_roles_save_matrix' ) ) {
+                sywat_roles_save_matrix( $payload );
+                return;
+            }
+            update_option( 'sywat_role_permissions', $payload, false );
+            wp_cache_delete( 'sywat_role_permissions', 'options' );
+            if ( function_exists( 'sywat_flush_role_permissions_cache' ) ) {
+                sywat_flush_role_permissions_cache();
+            }
+        };
+
         // 1. SAVE SINGLE ROLE PROFILE (Capabilities + Auto-Derived Top-Bar Menus + Login Redirect)
         if ( $action === 'save_single_role_profile' ) {
             $role_slug = isset( $_POST['target_role_slug'] ) ? sanitize_key( wp_unslash( $_POST['target_role_slug'] ) ) : '';
@@ -67,7 +79,7 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
             $role_info = $managed_roles[ $role_slug ];
 
             // Save Post-Login Redirect (allowed for all roles, including Administrator)
-            $posted_redirect = isset( $_POST['role_redirect'] ) ? sanitize_key( wp_unslash( $_POST['role_redirect'] ) ) : 'home';
+            $posted_redirect                         = isset( $_POST['role_redirect'] ) ? sanitize_key( wp_unslash( $_POST['role_redirect'] ) ) : 'home';
             $matrix['login_redirects'][ $role_slug ] = isset( $redirect_opts[ $posted_redirect ] ) ? $posted_redirect : 'home';
 
             // Administrator retains permanent lockout protection on capabilities & top-bar menus
@@ -90,11 +102,7 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
                     : array();
             }
 
-            if ( function_exists( 'sywat_roles_save_matrix' ) ) {
-                sywat_roles_save_matrix( $matrix );
-            } else {
-                update_option( 'sywat_roles_permissions_matrix', $matrix, false );
-            }
+            $persist_matrix( $matrix );
 
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Saved permissions and login landing page for <strong>' . esc_html( $role_info['name'] ) . '</strong>. Top-bar links were updated automatically.</div>';
         }
@@ -121,7 +129,14 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">A WordPress role with slug <code>' . esc_html( $slug ) . '</code> already exists.</div>';
             }
 
-            add_role( $slug, $display_name, array( 'read' => true ) );
+            add_role(
+                $slug,
+                $display_name,
+                array(
+                    'read'               => true,
+                    'read_private_pages' => true,
+                )
+            );
 
             $custom_registry          = get_option( 'sywat_custom_roles_registry', array() );
             $custom_registry          = is_array( $custom_registry ) ? $custom_registry : array();
@@ -146,11 +161,7 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
                 $matrix['login_redirects'][ $slug ] = 'home';
             }
 
-            if ( function_exists( 'sywat_roles_save_matrix' ) ) {
-                sywat_roles_save_matrix( $matrix );
-            } else {
-                update_option( 'sywat_roles_permissions_matrix', $matrix, false );
-            }
+            $persist_matrix( $matrix );
 
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Custom role <strong>' . esc_html( $display_name ) . '</strong> (<code>' . esc_html( $slug ) . '</code>) created successfully.</div>';
         }
@@ -184,11 +195,7 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
             unset( $matrix['menus'][ $target_slug ] );
             unset( $matrix['login_redirects'][ $target_slug ] );
 
-            if ( function_exists( 'sywat_roles_save_matrix' ) ) {
-                sywat_roles_save_matrix( $matrix );
-            } else {
-                update_option( 'sywat_roles_permissions_matrix', $matrix, false );
-            }
+            $persist_matrix( $matrix );
 
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Custom role <strong>' . esc_html( $role_label ) . '</strong> deleted successfully.</div>';
         }
@@ -197,11 +204,7 @@ if ( ! function_exists( 'sywat_roles_handle_post_actions' ) ) {
         if ( $action === 'reset_role_defaults' ) {
             $defaults = function_exists( 'sywat_roles_get_factory_defaults' ) ? sywat_roles_get_factory_defaults() : array();
 
-            if ( function_exists( 'sywat_roles_save_matrix' ) ) {
-                sywat_roles_save_matrix( $defaults );
-            } else {
-                update_option( 'sywat_roles_permissions_matrix', $defaults, false );
-            }
+            $persist_matrix( $defaults );
 
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">All role permissions and login landing pages have been reset to factory defaults.</div>';
         }
