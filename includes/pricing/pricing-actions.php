@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Pricing Profiles, Round Formats & Promoter POST Action Handlers
  * Path: includes/pricing/pricing-actions.php
- * Description: Processes nonce-verified POST mutations for adding, editing, reordering, retiring, setting default, deleting, and resetting SYWAT / TFAA pricing profiles, household family cap rules, and first-time/lapsed shooter promotional rules.
+ * Description: Processes nonce-verified POST mutations for adding, editing, reordering, retiring, setting default, deleting, and resetting SYWAT / TFAA pricing profiles, household family cap rules, and first-time/lapsed shooter promotional rules. Gated by the dedicated sywat_can_manage_pricing() Roles Manager capability.
  * Compliance: Pure action layer — zero HTML echo at include time, zero direct DB calls (delegates to pricing-data.php), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.0.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -23,8 +23,8 @@ if ( ! function_exists( 'sywat_pricing_handle_post_actions' ) ) {
             return '';
         }
 
-        if ( ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. TFAA Leadership privileges are required to modify pricing profiles.</div>';
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_manage_pricing' ) || ! sywat_can_manage_pricing() ) {
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Pricing &amp; Round Formats management access is required.</div>';
         }
 
         $nonce = isset( $_POST['sywat_pricing_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_pricing_nonce'] ) ) : '';
@@ -101,8 +101,8 @@ if ( ! function_exists( 'sywat_pricing_handle_post_actions' ) ) {
             $family_cap_scope   = ( isset( $_POST['family_cap_scope'] ) && sanitize_key( wp_unslash( $_POST['family_cap_scope'] ) ) === 'tournament' ) ? 'tournament' : 'line';
 
             // First-Time / Lapsed Shooter Promotional Free Entry Rules
-            $promo_enabled        = ! empty( $_POST['promo_enabled'] );
-            $promo_label          = isset( $_POST['promo_label'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['promo_label'] ) ) ) : '';
+            $promo_enabled = ! empty( $_POST['promo_enabled'] );
+            $promo_label   = isset( $_POST['promo_label'] ) ? trim( sanitize_text_field( wp_unslash( $_POST['promo_label'] ) ) ) : '';
             if ( $promo_label === '' ) {
                 $promo_label = 'First-Time / Lapsed Shooter Promo';
             }
