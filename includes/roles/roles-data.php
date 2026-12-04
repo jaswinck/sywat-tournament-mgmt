@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Data Layer
  * Path: includes/roles/roles-data.php
- * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps), resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and exposes the read-only portal data bundle.
+ * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps), resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and exposes the read-only portal data bundle.
  * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero output at include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.1
+ * Version: 1.2.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -16,11 +16,12 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
     /**
      * Master registry of SYWAT feature capabilities grouped in plain English.
      * The 'advanced_migration' group is rendered inside a collapsed drawer in the UI.
+     * Future modules can self-register via the 'sywat_roles_capability_registry' filter.
      *
      * @return array
      */
     function sywat_roles_get_capability_registry() {
-        return array(
+        $registry = array(
             'shop_scope'                => array(
                 'label' => 'Which Shops They Can See',
                 'caps'  => array(
@@ -149,17 +150,20 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
                 ),
             ),
         );
+
+        return apply_filters( 'sywat_roles_capability_registry', $registry );
     }
 }
 
 if ( ! function_exists( 'sywat_roles_get_menu_registry' ) ) {
     /**
      * Registry of SYWAT top navigation bar items mapped to their governing capabilities.
+     * Future modules can self-register via the 'sywat_roles_menu_registry' filter.
      *
      * @return array
      */
     function sywat_roles_get_menu_registry() {
-        return array(
+        $registry = array(
             'tournaments' => array(
                 'label' => 'Tournaments Dropdown',
                 'items' => array(
@@ -231,6 +235,8 @@ if ( ! function_exists( 'sywat_roles_get_menu_registry' ) ) {
                 ),
             ),
         );
+
+        return apply_filters( 'sywat_roles_menu_registry', $registry );
     }
 }
 
@@ -270,11 +276,12 @@ if ( ! function_exists( 'sywat_roles_derive_menus_from_caps' ) ) {
 if ( ! function_exists( 'sywat_roles_get_redirect_options' ) ) {
     /**
      * Allowed post-login landing page destinations.
+     * Future modules can self-register via the 'sywat_roles_redirect_options' filter.
      *
      * @return array
      */
     function sywat_roles_get_redirect_options() {
-        return array(
+        $options = array(
             'home'               => 'Site Home Page',
             'manage_tournaments' => 'Tournament Portal (Manage Tournaments)',
             'volunteer_hub'      => 'Volunteer Hub',
@@ -285,6 +292,8 @@ if ( ! function_exists( 'sywat_roles_get_redirect_options' ) ) {
             'manage_members'     => 'Manage Members',
             'manage_shops'       => 'Manage Shops & Clubs',
         );
+
+        return apply_filters( 'sywat_roles_redirect_options', $options );
     }
 }
 
