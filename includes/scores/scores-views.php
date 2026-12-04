@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Visual Views & Shortcode Renderer
  * Path: includes/scores/scores-views.php
- * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs, canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
+ * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php (with SQL shop_id scoping when shop-restricted) and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs, canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with version-stamped optimistic-locking rows (data-version) and pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
  * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero output at include time, zero inline styles, zero inline JS attributes (data-sywat-action delegation only), filemtime() cache-busted external JS asset, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.4.0
+ * Version: 8.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -34,6 +34,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
         $can_register_shooters  = ! empty( $ctx['can_register_shooters'] );
         $can_access_desk        = ! empty( $ctx['can_access_desk'] );
         $can_manage_seasons     = ! empty( $ctx['can_manage_seasons'] );
+        $shop_scope             = ( ! $is_admin && ! empty( $ctx['user_shop_id'] ) ) ? (string) $ctx['user_shop_id'] : '';
         $tournaments            = isset( $ctx['tournaments'] ) && is_array( $ctx['tournaments'] ) ? $ctx['tournaments'] : array();
         $selected_tournament    = isset( $ctx['selected_tournament'] ) ? (string) $ctx['selected_tournament'] : '';
         $selected_line_idx      = isset( $ctx['selected_line_idx'] ) ? (string) $ctx['selected_line_idx'] : 'all';
@@ -51,7 +52,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
 
         // Fetch pre-scoped archer records and O(R) line tracker counts from Data Layer
         $records_bundle = function_exists( 'sywat_scores_get_records_and_tracker' )
-            ? sywat_scores_get_records_and_tracker( $selected_tournament, $selected_line_idx, $lines, $locked_lines )
+            ? sywat_scores_get_records_and_tracker( $selected_tournament, $selected_line_idx, $lines, $locked_lines, $shop_scope )
             : array(
                 'scores_map'          => array(),
                 'tourn_registrations' => array(),
@@ -297,6 +298,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                             <?php
                                             $rd               = isset( $reg['row_display'] ) && is_array( $reg['row_display'] ) ? $reg['row_display'] : array();
                                             $reg_id           = isset( $rd['id'] ) ? (string) $rd['id'] : ( isset( $reg['id'] ) ? (string) $reg['id'] : '' );
+                                            $row_version      = isset( $reg['version'] ) ? max( 1, intval( $reg['version'] ) ) : 1;
                                             $disp_archer_name = isset( $rd['name'] ) ? (string) $rd['name'] : ( isset( $reg['name'] ) ? (string) $reg['name'] : '' );
                                             $lidx             = isset( $rd['line_idx'] ) ? (string) $rd['line_idx'] : '0';
                                             $line_disp        = isset( $rd['line_label'] ) ? (string) $rd['line_label'] : '';
@@ -315,7 +317,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                             $is_row_query_match = ( $clean_search_init === '' || strpos( $search_tokens, $clean_search_init ) !== false );
                                             $is_row_visible     = ( $is_row_line_match && $is_row_query_match );
                                             ?>
-                                            <tr class="sywat-score-row<?php echo $is_locked ? ' locked-row' : ''; ?><?php echo $is_row_visible ? '' : ' sywat-hidden'; ?>" data-id="<?php echo esc_attr( $reg_id ); ?>" data-line-idx="<?php echo esc_attr( $lidx ); ?>" data-unentered="<?php echo $is_unentered ? '1' : '0'; ?>" data-name="<?php echo esc_attr( $search_tokens ); ?>">
+                                            <tr class="sywat-score-row<?php echo $is_locked ? ' locked-row' : ''; ?><?php echo $is_row_visible ? '' : ' sywat-hidden'; ?>" data-id="<?php echo esc_attr( $reg_id ); ?>" data-version="<?php echo intval( $row_version ); ?>" data-line-idx="<?php echo esc_attr( $lidx ); ?>" data-unentered="<?php echo $is_unentered ? '1' : '0'; ?>" data-name="<?php echo esc_attr( $search_tokens ); ?>">
                                                 <td class="sywat-col-center" data-label="#"><strong><?php echo $num++; ?></strong></td>
                                                 <td data-label="Archer Name"><strong><?php echo esc_html( $disp_archer_name ); ?></strong></td>
                                                 <td data-label="Shooting Line"><?php echo esc_html( $line_disp ); ?></td>
