@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Action Handlers & POST Request Router for Tournaments and Seasons
  * Path: includes/tournaments/tournament-actions.php
- * Description: Handles tournament/season POST actions, persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with automatic registration/lock index remapping, preserves tournament keys/metadata during capacity edits, and safely migrates registrations, scores, and line locks if a tournament is explicitly renamed or re-sequenced.
- * Compliance: Pure action layer — zero HTML echo at include time, indexed active-tournament registration lookups, omitted closing PHP tag.
+ * Description: Handles tournament/season POST actions, persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with set-based InnoDB registration/lock index remapping, preserves tournament keys/metadata during capacity edits, removes cross-shop global sywat_current_tournament / sywat_line_config overwrites, and safely migrates or purges registrations via set-based InnoDB store helpers.
+ * Compliance: Pure action layer — zero HTML echo at include time, zero cross-shop global option writes, set-based InnoDB rename/batch/delete delegation, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.19.1
+ * Version: 7.20.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -112,7 +112,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
         // Action: Deactivate All Volunteer Hubs
         if ( $action === 'deactivate_all_hubs' ) {
-            update_option( 'sywat_active_tournaments', array() );
+            update_option( 'sywat_active_tournaments', array(), false );
             $active_tournaments = array();
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">⚪ <strong>All Volunteer Hubs Deactivated!</strong> Reset active status across all tournaments.</div>';
         }
@@ -212,7 +212,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 'promo_enabled'    => $s_promo_enabled,
             );
 
-            update_option( 'sywat_seasons_list', $seasons );
+            update_option( 'sywat_seasons_list', $seasons, false );
 
             // Auto-trigger season TFAA link sync on save
             if ( function_exists( 'sywat_sync_season_tfaa_urls' ) ) {
@@ -327,7 +327,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 $created_count++;
             }
 
-            update_option( 'sywat_tournaments_list', $tournaments );
+            update_option( 'sywat_tournaments_list', $tournaments, false );
             delete_transient( $transient_key );
 
             // Re-sequence all host shops affected by bulk import
@@ -451,7 +451,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 $active_tournaments[] = $target_t;
             }
             $active_tournaments = array_values( array_unique( $active_tournaments ) );
-            update_option( 'sywat_active_tournaments', $active_tournaments );
+            update_option( 'sywat_active_tournaments', $active_tournaments, false );
             $notice = '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Updated Volunteer Hub status for <strong>' . esc_html( $target_t ) . '</strong>.</div>';
         }
 
@@ -523,7 +523,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             }
             unset( $t_data );
 
-            update_option( 'sywat_tournaments_list', $tournaments );
+            update_option( 'sywat_tournaments_list', $tournaments, false );
 
             if ( function_exists( 'sywat_recalculate_season_standings' ) ) {
                 sywat_recalculate_season_standings();
@@ -550,7 +550,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 if ( ! empty( $tournaments[ $t_name ]['scores_published'] ) ) {
                     $tournaments[ $t_name ]['scores_published'] = false;
                     unset( $tournaments[ $t_name ]['published_at'] );
-                    update_option( 'sywat_tournaments_list', $tournaments );
+                    update_option( 'sywat_tournaments_list', $tournaments, false );
                     $notice = '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Scores for <strong>' . esc_html( $t_name ) . '</strong> have been 🔴 <strong>Hidden from Season Standings</strong>.</div>';
                 } else {
                     $notice = '<div id="sywat-notice" class="sywat-alert sywat-alert-info">ℹ️ Scores for <strong>' . esc_html( $t_name ) . '</strong> remain pending. Use <strong>Push Weekend Standings</strong> to publish recorded scores to Season Standings.</div>';
@@ -690,7 +690,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             }
 
             $formatted_dates = function_exists( 'sywat_format_tournament_dates' ) ? sywat_format_tournament_dates( $start_date, $end_date ) : $start_date;
-            update_option( 'sywat_dates_' . $new_slug, $formatted_dates );
+            update_option( 'sywat_dates_' . $new_slug, $formatted_dates, false );
 
             // Process Dynamic Shooting Lines Repeater (Split Day & Time + Deduplication)
             $new_lines   = array();
@@ -755,26 +755,35 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             $is_historical     = ! empty( $existing_record['historical_import'] );
 
             if ( ! empty( $old_name ) && $old_name !== $t_name && isset( $tournaments[ $old_name ] ) ) {
-                if ( empty( $registrations ) && function_exists( 'sywat_get_all_registrations' ) ) {
-                    $registrations = sywat_get_all_registrations( $tournaments, $old_name );
-                }
-
                 unset( $tournaments[ $old_name ] );
                 $old_slug = sanitize_title( $old_name );
 
-                foreach ( $registrations as &$reg ) {
-                    if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
-                        if ( $old_slug !== $new_slug ) {
-                            delete_option( 'sywat_t_' . $old_slug . '_' . $reg['id'] );
+                if ( function_exists( 'sywat_reg_store_rename_tournament' ) ) {
+                    sywat_reg_store_rename_tournament( $old_name, $t_name );
+                    foreach ( $registrations as &$reg ) {
+                        if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
+                            $reg['tournament'] = $t_name;
                         }
-                        $reg['tournament'] = $t_name;
-                        update_option( 'sywat_t_' . $new_slug . '_' . $reg['id'], $reg, false );
                     }
+                    unset( $reg );
+                } else {
+                    if ( empty( $registrations ) && function_exists( 'sywat_get_all_registrations' ) ) {
+                        $registrations = sywat_get_all_registrations( $tournaments, $old_name );
+                    }
+                    foreach ( $registrations as &$reg ) {
+                        if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
+                            if ( $old_slug !== $new_slug ) {
+                                delete_option( 'sywat_t_' . $old_slug . '_' . $reg['id'] );
+                            }
+                            $reg['tournament'] = $t_name;
+                            update_option( 'sywat_t_' . $new_slug . '_' . $reg['id'], $reg, false );
+                        }
+                    }
+                    unset( $reg );
                 }
-                unset( $reg );
 
                 if ( $old_slug !== $new_slug ) {
-                    foreach ( array( 'sywat_dates_', 'sywat_scores_', 'sywat_closed_lines_', 'sywat_locks_', 'sywat_registrations_' ) as $opt_prefix ) {
+                    foreach ( array( 'sywat_dates_', 'sywat_closed_lines_', 'sywat_locks_' ) as $opt_prefix ) {
                         $old_opt_val = get_option( $opt_prefix . $old_slug, null );
                         if ( $old_opt_val !== null ) {
                             update_option( $opt_prefix . $new_slug, $old_opt_val, false );
@@ -826,8 +835,8 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 $needs_remap = false;
                 foreach ( $old_idx_to_key as $old_i_str => $norm_lbl ) {
                     if ( isset( $new_key_to_idx[ $norm_lbl ] ) ) {
-                        $mapped_i                = $new_key_to_idx[ $norm_lbl ];
-                        $idx_remap[ $old_i_str ]   = $mapped_i;
+                        $mapped_i              = $new_key_to_idx[ $norm_lbl ];
+                        $idx_remap[ $old_i_str ] = $mapped_i;
                         if ( (string) $mapped_i !== $old_i_str ) {
                             $needs_remap = true;
                         }
@@ -839,6 +848,7 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                         $registrations = sywat_get_all_registrations( $tournaments, $t_name );
                     }
 
+                    $remapped_batch = array();
                     foreach ( $registrations as &$reg ) {
                         if ( ! isset( $reg['tournament'] ) ) {
                             continue;
@@ -865,11 +875,23 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                             $reg['line_index'] = $target_idx;
                             $reg['line_name']  = $new_lines[ $target_idx ]['name'];
                             if ( ! empty( $reg['id'] ) ) {
-                                update_option( 'sywat_t_' . $new_slug . '_' . $reg['id'], $reg, false );
+                                $remapped_batch[] = $reg;
                             }
                         }
                     }
                     unset( $reg );
+
+                    if ( ! empty( $remapped_batch ) ) {
+                        if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                            sywat_waitlist_persist_records_batch( $t_name, $remapped_batch, $registrations );
+                        } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                            sywat_reg_store_upsert_batch( $t_name, $remapped_batch );
+                        } else {
+                            foreach ( $remapped_batch as $r_item ) {
+                                update_option( 'sywat_t_' . $new_slug . '_' . $r_item['id'], $r_item, false );
+                            }
+                        }
+                    }
 
                     $closed_lines = get_option( 'sywat_closed_lines_' . $new_slug, null );
                     if ( is_array( $closed_lines ) && ! empty( $closed_lines ) ) {
@@ -942,10 +964,8 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 $tournaments[ $storage_key ]['tfaa_results_url'] = $existing_tfaa_url;
             }
 
-            update_option( 'sywat_tournaments_list', $tournaments );
-            update_option( 'sywat_active_tournaments', array_values( array_unique( $active_tournaments ) ) );
-            update_option( 'sywat_current_tournament', $t_name );
-            update_option( 'sywat_line_config', $new_lines );
+            update_option( 'sywat_tournaments_list', $tournaments, false );
+            update_option( 'sywat_active_tournaments', array_values( array_unique( $active_tournaments ) ), false );
 
             // Re-sequence shop tournaments ONLY when creating a new event or changing its start date/shop/season
             $should_resequence = empty( $old_name )
@@ -982,22 +1002,25 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 $del_season_slug = function_exists( 'sywat_get_tournament_season_slug' ) ? sywat_get_tournament_season_slug( $tournaments[ $del_tournament ] ) : '';
                 $del_is_hist     = ! empty( $tournaments[ $del_tournament ]['historical_import'] );
 
-                if ( empty( $registrations ) && function_exists( 'sywat_get_all_registrations' ) ) {
-                    $registrations = sywat_get_all_registrations( $tournaments, $del_tournament );
-                }
-
                 unset( $tournaments[ $del_tournament ] );
-                update_option( 'sywat_tournaments_list', $tournaments );
+                update_option( 'sywat_tournaments_list', $tournaments, false );
 
                 $active_tournaments = array_diff( $active_tournaments, array( $del_tournament ) );
-                update_option( 'sywat_active_tournaments', array_values( $active_tournaments ) );
+                update_option( 'sywat_active_tournaments', array_values( $active_tournaments ), false );
 
                 $del_slug = sanitize_title( $del_tournament );
                 delete_option( 'sywat_dates_' . $del_slug );
 
-                foreach ( $registrations as $reg ) {
-                    if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $del_tournament ) === 0 || sanitize_title( $reg['tournament'] ) === $del_slug ) ) {
-                        delete_option( 'sywat_t_' . $del_slug . '_' . $reg['id'] );
+                if ( function_exists( 'sywat_reg_store_delete_tournament_records' ) ) {
+                    sywat_reg_store_delete_tournament_records( $del_tournament );
+                } else {
+                    if ( empty( $registrations ) && function_exists( 'sywat_get_all_registrations' ) ) {
+                        $registrations = sywat_get_all_registrations( $tournaments, $del_tournament );
+                    }
+                    foreach ( $registrations as $reg ) {
+                        if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $del_tournament ) === 0 || sanitize_title( $reg['tournament'] ) === $del_slug ) ) {
+                            delete_option( 'sywat_t_' . $del_slug . '_' . $reg['id'] );
+                        }
                     }
                 }
 
