@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member Self-Registration POST Action Processor
  * Path: includes/registration/member-registration-actions.php
- * Description: Nonce-verified POST submission handler for the Member Online Registration portal ([sywat_member_register]). Supports per-archer multi-line selections (mixed single-line and multi-line registrations across household members), validates open-tournament status, line locks, and household ownership; prevents per-line duplicate entries; books open slots as Pre-Reg (balance due at check-in) or automatically places overflow entries on Waitlist ($0.00 due); evaluates indexed First-Time/Lapsed Shooter promos and per-line Household Family Caps; and persists household records inside an atomic MySQL transaction.
- * Compliance: Pure action layer — zero HTML output at include time, zero inline styles, indexed non-historical registration queries, atomic MySQL transaction batching, omitted closing PHP tag.
+ * Description: Nonce-verified POST submission handler for the Member Online Registration portal ([sywat_member_register]). Supports per-archer multi-line selections (mixed single-line and multi-line registrations across household members), validates open-tournament status, line locks, and household ownership; acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock) so concurrent submissions cannot double-book slots; prevents per-line duplicate entries; books open slots as Pre-Reg (balance due at check-in) or automatically places overflow entries on Waitlist ($0.00 due); evaluates indexed First-Time/Lapsed Shooter promos and per-line Household Family Caps; and persists household records in a single set-based batch inside a nested-safe InnoDB transaction with zero sywat_registrations_{slug} blob rewrites.
+ * Compliance: Pure action layer — zero HTML output at include time, zero inline styles, per-tournament locking, set-based batch persistence, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.1
+ * Version: 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -200,45 +200,51 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
             : ( function_exists( 'sywat_get_default_pricing_profile' ) ? sywat_get_default_pricing_profile() : array() );
         $default_prof_key = is_array( $default_prof ) && ! empty( $default_prof['slug'] ) ? $default_prof['slug'] : 'indoor';
 
-        $registrations = function_exists( 'sywat_member_reg_get_tournament_registrations' )
-            ? sywat_member_reg_get_tournament_registrations( $tourn_name )
-            : array();
+        $lock_acquired = false;
+        if ( function_exists( 'sywat_reg_store_acquire_lock' ) ) {
+            $lock_acquired = sywat_reg_store_acquire_lock( $t_slug, 5 );
+            if ( ! $lock_acquired ) {
+                $result['errors'][] = 'Registration is momentarily busy processing another booking. Please try again in a few seconds.';
+                return $result;
+            }
+        }
 
-        // Load active-tournament registration history once via indexed prefix query only if season & profile promos are enabled
-        $season_slug     = isset( $t_bundle['season_slug'] ) ? trim( (string) $t_bundle['season_slug'] ) : '';
-        $pricing_ctx     = function_exists( 'sywat_pricing_get_context_maps' ) ? sywat_pricing_get_context_maps() : array( 'tournaments' => array(), 'seasons' => array() );
-        $all_tournaments = isset( $pricing_ctx['tournaments'] ) && is_array( $pricing_ctx['tournaments'] ) ? $pricing_ctx['tournaments'] : array();
-        $seasons_map     = isset( $pricing_ctx['seasons'] ) && is_array( $pricing_ctx['seasons'] ) ? $pricing_ctx['seasons'] : array();
-        $season_promo_on = ( $season_slug !== '' && isset( $seasons_map[ $season_slug ] ) && ! empty( $seasons_map[ $season_slug ]['promo_enabled'] ) );
+        try {
+            $registrations = function_exists( 'sywat_member_reg_get_tournament_registrations' )
+                ? sywat_member_reg_get_tournament_registrations( $tourn_name )
+                : array();
 
-        $all_regs_for_promo = null;
-        if ( $season_promo_on ) {
+            // Load active-tournament registration history once via indexed query only if season & profile promos are enabled
+            $season_slug     = isset( $t_bundle['season_slug'] ) ? trim( (string) $t_bundle['season_slug'] ) : '';
+            $pricing_ctx     = function_exists( 'sywat_pricing_get_context_maps' ) ? sywat_pricing_get_context_maps() : array( 'tournaments' => array(), 'seasons' => array() );
+            $all_tournaments = isset( $pricing_ctx['tournaments'] ) && is_array( $pricing_ctx['tournaments'] ) ? $pricing_ctx['tournaments'] : array();
+            $seasons_map     = isset( $pricing_ctx['seasons'] ) && is_array( $pricing_ctx['seasons'] ) ? $pricing_ctx['seasons'] : array();
+            $season_promo_on = ( $season_slug !== '' && isset( $seasons_map[ $season_slug ] ) && ! empty( $seasons_map[ $season_slug ]['promo_enabled'] ) );
+
+            $all_regs_for_promo = null;
+            if ( $season_promo_on ) {
+                foreach ( $t_profiles as $tp ) {
+                    if ( ! empty( $tp['promo_enabled'] ) && function_exists( 'sywat_get_all_registrations' ) ) {
+                        $all_regs_for_promo = sywat_get_all_registrations( $all_tournaments );
+                        break;
+                    }
+                }
+            }
+
+            $use_tourn_wide_cap = false;
             foreach ( $t_profiles as $tp ) {
-                if ( ! empty( $tp['promo_enabled'] ) && function_exists( 'sywat_get_all_registrations' ) ) {
-                    $all_regs_for_promo = sywat_get_all_registrations( $all_tournaments );
+                if ( ! empty( $tp['family_cap_enabled'] ) && isset( $tp['family_cap_scope'] ) && $tp['family_cap_scope'] === 'tournament' ) {
+                    $use_tourn_wide_cap = true;
                     break;
                 }
             }
-        }
 
-        $use_tourn_wide_cap = false;
-        foreach ( $t_profiles as $tp ) {
-            if ( ! empty( $tp['family_cap_enabled'] ) && isset( $tp['family_cap_scope'] ) && $tp['family_cap_scope'] === 'tournament' ) {
-                $use_tourn_wide_cap = true;
-                break;
-            }
-        }
+            $claimed_promo_names  = array();
+            $selected_line_labels = array();
+            $created_timestamp    = current_time( 'mysql' );
+            $touched_archers      = array();
+            $records_to_persist   = array();
 
-        $claimed_promo_names  = array();
-        $selected_line_labels = array();
-        $created_timestamp    = current_time( 'mysql' );
-        $touched_archers      = array();
-        $has_persist_fn       = function_exists( 'sywat_waitlist_persist_record' );
-
-        // Process and persist all selected shooting lines inside an atomic MySQL transaction
-        $wpdb->query( 'START TRANSACTION' );
-
-        try {
             foreach ( $selections_by_line as $resolved_idx => $member_keys_for_line ) {
                 $line_data = $t_lines[ $resolved_idx ];
                 $line_name = function_exists( 'sywat_reg_resolve_line_label' )
@@ -488,18 +494,8 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
                         'created_at'            => $created_timestamp,
                     );
 
-                    if ( $has_persist_fn ) {
-                        sywat_waitlist_persist_record( $new_reg, $registrations );
-                    } else {
-                        update_option( 'sywat_t_' . $t_slug . '_' . $new_reg['id'], $new_reg, false );
-                        $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-                        if ( ! is_array( $master_regs ) ) {
-                            $master_regs = array();
-                        }
-                        $master_regs[ $new_reg['id'] ] = $new_reg;
-                        update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
-                        $registrations[] = $new_reg;
-                    }
+                    $records_to_persist[] = $new_reg;
+                    $registrations[]      = $new_reg;
 
                     $touched_archers[ strtolower( trim( $name ) ) ] = true;
 
@@ -519,21 +515,60 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
                 }
             }
 
-            if ( $contact_phone !== '' && ! empty( $touched_archers ) ) {
-                $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
-                if ( ! is_array( $phone_cache ) ) {
-                    $phone_cache = array();
+            if ( ! empty( $records_to_persist ) ) {
+                $tx_started = false;
+                if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                    $tx_started = sywat_reg_store_begin_transaction();
+                } else {
+                    $wpdb->query( 'START TRANSACTION' );
+                    $tx_started = true;
                 }
-                foreach ( array_keys( $touched_archers ) as $norm_name ) {
-                    $phone_cache[ $norm_name ] = $contact_phone;
-                }
-                update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
-            }
 
-            $wpdb->query( 'COMMIT' );
-        } catch ( \Throwable $e ) {
-            $wpdb->query( 'ROLLBACK' );
-            throw $e;
+                try {
+                    if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                        $noop_ref = array();
+                        sywat_waitlist_persist_records_batch( $tourn_name, $records_to_persist, $noop_ref );
+                    } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                        sywat_reg_store_upsert_batch( $tourn_name, $records_to_persist );
+                    } else {
+                        foreach ( $records_to_persist as $persisted_rec ) {
+                            update_option( 'sywat_t_' . $t_slug . '_' . $persisted_rec['id'], $persisted_rec, false );
+                        }
+                    }
+
+                    if ( $contact_phone !== '' && ! empty( $touched_archers ) ) {
+                        $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
+                        if ( ! is_array( $phone_cache ) ) {
+                            $phone_cache = array();
+                        }
+                        foreach ( array_keys( $touched_archers ) as $norm_name ) {
+                            $phone_cache[ $norm_name ] = $contact_phone;
+                        }
+                        update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
+                    }
+
+                    if ( $tx_started ) {
+                        if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                            sywat_reg_store_commit_transaction();
+                        } else {
+                            $wpdb->query( 'COMMIT' );
+                        }
+                    }
+                } catch ( \Throwable $e ) {
+                    if ( $tx_started ) {
+                        if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                            sywat_reg_store_rollback_transaction();
+                        } else {
+                            $wpdb->query( 'ROLLBACK' );
+                        }
+                    }
+                    throw $e;
+                }
+            }
+        } finally {
+            if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                sywat_reg_store_release_lock( $t_slug );
+            }
         }
 
         if ( empty( $result['registered'] ) && empty( $result['waitlisted'] ) ) {
