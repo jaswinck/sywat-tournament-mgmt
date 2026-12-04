@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Portal Views
  * Path: includes/roles/roles-views.php
- * Description: Pure view renderer for the [sywat_manage_roles] portal with two streamlined card-docked tabs: (1) Create / Manage Roles (default tab with high-contrast SVG '+' icon, custom role creation with permission cloning, quick Edit Permissions jump links, and protected role deletion), and (2) Role Permissions (single-role Pick-a-Role editor with Post-Login Landing Page, plain-English 2-column everyday feature permissions, and a collapsed drawer for Advanced Settings & Temporary Cutover Tools; SYWAT top-bar menu links are automatically derived from checked permissions on save).
+ * Description: Pure view renderer for the [sywat_manage_roles] portal with two streamlined card-docked tabs: (1) Create / Manage Roles (default tab with high-contrast SVG '+' icon, custom role creation with permission cloning, quick Edit Permissions jump links, and protected role deletion), and (2) Role Permissions (single-role Pick-a-Role editor with Post-Login Landing Page, plain-English 2-column everyday feature permissions, a collapsed drawer for Advanced Settings & Temporary Cutover Tools, and a right-aligned Cancel + Save action bar; SYWAT top-bar menu links are automatically derived from checked permissions on save).
  * Compliance: Pure view layer — zero output at include time, zero direct DB/option queries, zero inline style attributes, zero inline JS event handlers (all client actions delegated via data-sywat-action to sywat-roles.js), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.0
+ * Version: 1.3.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -133,8 +133,13 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                             </div>
                         </div>
 
-                        <div class="sywat-table-header-actions sywat-mt-3">
-                            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-add">Create Custom Role</button>
+                        <div class="sywat-table-header-bar sywat-mt-3">
+                            <div></div>
+                            <div class="sywat-table-header-controls">
+                                <div class="sywat-table-header-actions">
+                                    <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-add">Create Custom Role</button>
+                                </div>
+                            </div>
                         </div>
                     </form>
 
@@ -330,10 +335,19 @@ if ( ! function_exists( 'sywat_render_roles_portal' ) ) {
                             <?php endif; ?>
                         </div>
 
-                        <div class="sywat-table-header-actions sywat-mt-4">
-                            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">
-                                Save <?php echo esc_html( $cur_role_name ); ?> Settings
-                            </button>
+                        <hr class="sywat-hr-divider sywat-mt-4">
+
+                        <!-- Right-Aligned Footer Action Bar -->
+                        <div class="sywat-table-header-bar sywat-mt-3">
+                            <div></div>
+                            <div class="sywat-table-header-controls">
+                                <div class="sywat-table-header-actions">
+                                    <a href="<?php echo esc_url( $tab_url_roles ); ?>" class="sywat-btn sywat-btn-secondary">Cancel</a>
+                                    <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">
+                                        Save <?php echo esc_html( $cur_role_name ); ?> Settings
+                                    </button>
+                                </div>
+                            </div>
                         </div>
                     </form>
                 </div>
