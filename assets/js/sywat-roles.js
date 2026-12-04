@@ -1,10 +1,10 @@
 /**
  * SYWAT Archery - Roles & Permissions Manager Client Controller
  * Path: assets/js/sywat-roles.js
- * Description: Manages live matrix search filtering, per-role column All/None toggles, WordPress Navigation Menu restriction row toggles, and delegated form confirmation prompts for [sywat_manage_roles].
+ * Description: Manages single-role picker navigation, section Select All / Clear All toggles, WordPress Navigation Menu restriction row toggles, and delegated form confirmation prompts (with stopPropagation to prevent duplicate global prompts) for [sywat_manage_roles].
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, class-based visibility (.sywat-hidden), delegated event listeners, namespaced under window.SYWAT.roles.
  * Author: SYWAT Archery
- * Version: 1.0.1
+ * Version: 1.1.0
  */
 
 (function() {
@@ -13,101 +13,54 @@
     window.SYWAT = window.SYWAT || {};
 
     /**
-     * Filter capability or menu matrix rows by search text and hide empty group headers.
+     * Navigate to the selected role inside the Pick-a-Role editor.
      *
-     * @param {string} tableId Target table DOM ID.
-     * @param {string} query   Raw search string.
+     * @param {HTMLSelectElement} selectEl The role picker select element.
+     * @param {HTMLElement}       appEl    The root #sywat_roles_manager_app container.
      * @return {void}
      */
-    function filterMatrixTable(tableId, query) {
-        if (!tableId) {
+    function switchSelectedRole(selectEl, appEl) {
+        if (!selectEl || !appEl) {
             return;
         }
-        const table = document.getElementById(tableId);
-        if (!table) {
+        const roleSlug = (selectEl.value || '').trim();
+        const baseUrl = appEl.getAttribute('data-permissions-base-url') || window.location.href;
+        if (!roleSlug) {
             return;
         }
 
-        const needle = (query || '').trim().toLowerCase();
-        const rows = table.querySelectorAll('tbody tr');
-        let currentGroupRow = null;
-        let currentGroupVisibleCount = 0;
-
-        function finalizeGroup() {
-            if (!currentGroupRow) {
-                return;
-            }
-            if (needle !== '' && currentGroupVisibleCount === 0) {
-                currentGroupRow.classList.add('sywat-hidden');
-            } else {
-                currentGroupRow.classList.remove('sywat-hidden');
-            }
+        try {
+            const url = new URL(baseUrl, window.location.origin);
+            url.searchParams.set('roles_tab', 'permissions');
+            url.searchParams.set('edit_role', roleSlug);
+            window.location.href = url.toString();
+        } catch (err) {
+            const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
+            window.location.href = baseUrl + sep + 'edit_role=' + encodeURIComponent(roleSlug);
         }
-
-        rows.forEach(function(row) {
-            if (row.classList.contains('sywat-roles-group-row')) {
-                finalizeGroup();
-                currentGroupRow = row;
-                currentGroupVisibleCount = 0;
-                return;
-            }
-
-            if (!row.classList.contains('sywat-roles-matrix-row')) {
-                return;
-            }
-
-            const haystack = (row.getAttribute('data-search') || row.textContent || '').toLowerCase();
-            const isMatch = (needle === '' || haystack.indexOf(needle) !== -1);
-
-            if (isMatch) {
-                row.classList.remove('sywat-hidden');
-                currentGroupVisibleCount++;
-            } else {
-                row.classList.add('sywat-hidden');
-            }
-        });
-
-        finalizeGroup();
     }
 
     /**
-     * Toggle all enabled checkboxes in a specific role column (All / None).
-     * If all visible checkboxes in the column are checked, unchecks them; otherwise checks all.
+     * Check or uncheck all enabled checkboxes within a given section container.
      *
-     * @param {string} tableId  Target table DOM ID.
-     * @param {string} roleSlug Target role slug matching data-role-col.
+     * @param {string}  scopeId     DOM ID of the target section container.
+     * @param {boolean} targetState True to check all, false to clear all.
      * @return {void}
      */
-    function toggleRoleColumn(tableId, roleSlug) {
-        if (!tableId || !roleSlug) {
+    function setScopeCheckboxes(scopeId, targetState) {
+        if (!scopeId) {
             return;
         }
-        const table = document.getElementById(tableId);
-        if (!table) {
-            return;
-        }
-
-        const checkboxes = Array.prototype.slice.call(
-            table.querySelectorAll('tbody input[type="checkbox"][data-role-col="' + CSS.escape(roleSlug) + '"]')
-        ).filter(function(cb) {
-            if (cb.disabled) {
-                return false;
-            }
-            const row = cb.closest('tr');
-            return !row || !row.classList.contains('sywat-hidden');
-        });
-
-        if (checkboxes.length === 0) {
+        const scope = document.getElementById(scopeId);
+        if (!scope) {
             return;
         }
 
-        const allChecked = checkboxes.every(function(cb) {
-            return cb.checked;
-        });
-
-        const nextState = !allChecked;
+        const checkboxes = scope.querySelectorAll('input[type="checkbox"]');
         checkboxes.forEach(function(cb) {
-            cb.checked = nextState;
+            if (!cb.disabled) {
+                cb.checked = !!targetState;
+            }
         });
     }
 
@@ -159,52 +112,28 @@
         }
         app.setAttribute('data-sywat-roles-init', '1');
 
-        // Live search input
-        app.addEventListener('input', function(event) {
-            const target = event.target.closest('[data-sywat-action="filter-roles-matrix"]');
-            if (!target) {
-                return;
-            }
-            filterMatrixTable(target.getAttribute('data-target-table'), target.value);
-        });
-
-        // Prevent Enter key inside matrix search inputs from submitting the form
-        app.addEventListener('keydown', function(event) {
-            if (event.key !== 'Enter') {
-                return;
-            }
-            const target = event.target.closest('[data-sywat-action="filter-roles-matrix"]');
-            if (target) {
-                event.preventDefault();
-            }
-        });
-
-        // Click actions: Clear search & Toggle role column
+        // Click actions: Single-role section Select All / Clear All
         app.addEventListener('click', function(event) {
-            const clearBtn = event.target.closest('[data-sywat-action="clear-roles-search"]');
-            if (clearBtn) {
-                const inputId = clearBtn.getAttribute('data-target-input');
-                const tableId = clearBtn.getAttribute('data-target-table');
-                const inputEl = inputId ? document.getElementById(inputId) : null;
-                if (inputEl) {
-                    inputEl.value = '';
-                    inputEl.focus();
-                }
-                filterMatrixTable(tableId, '');
+            const checkAllBtn = event.target.closest('[data-sywat-action="single-role-check-all"]');
+            if (checkAllBtn) {
+                setScopeCheckboxes(checkAllBtn.getAttribute('data-target-scope'), true);
                 return;
             }
 
-            const toggleBtn = event.target.closest('[data-sywat-action="toggle-role-column"]');
-            if (toggleBtn) {
-                toggleRoleColumn(
-                    toggleBtn.getAttribute('data-target-table'),
-                    toggleBtn.getAttribute('data-role-slug')
-                );
+            const uncheckAllBtn = event.target.closest('[data-sywat-action="single-role-uncheck-all"]');
+            if (uncheckAllBtn) {
+                setScopeCheckboxes(uncheckAllBtn.getAttribute('data-target-scope'), false);
             }
         });
 
-        // Change actions: WordPress Nav Menu "Restrict" row toggles
+        // Change actions: Role picker dropdown & WordPress Nav Menu "Restrict" toggles
         app.addEventListener('change', function(event) {
+            const rolePicker = event.target.closest('[data-sywat-action="switch-selected-role"]');
+            if (rolePicker) {
+                switchSelectedRole(rolePicker, app);
+                return;
+            }
+
             const restrictBox = event.target.closest('[data-sywat-action="toggle-wp-nav-restrict"]');
             if (restrictBox) {
                 toggleWpNavRestrictRow(restrictBox);
@@ -227,8 +156,8 @@
 
     window.SYWAT.roles = {
         init: init,
-        filterMatrixTable: filterMatrixTable,
-        toggleRoleColumn: toggleRoleColumn,
+        switchSelectedRole: switchSelectedRole,
+        setScopeCheckboxes: setScopeCheckboxes,
         toggleWpNavRestrictRow: toggleWpNavRestrictRow
     };
 
