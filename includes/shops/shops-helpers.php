@@ -4,7 +4,7 @@
  * Path: includes/shops/shops-helpers.php
  * Description: Provides formatting, normalization, registration link sanitization helpers, and WP user profile shop assignment hooks.
  * Author: SYWAT Archery / TFAA
- * Version: 2.9.0
+ * Version: 2.9.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -186,7 +186,7 @@ if ( ! function_exists( 'sywat_ensure_default_shop_exists' ) ) {
                     'created_at'    => current_time( 'mysql' ),
                 )
             );
-            update_option( 'sywat_shops_list', $shops );
+            update_option( 'sywat_shops_list', $shops, false );
         }
     }
 }
