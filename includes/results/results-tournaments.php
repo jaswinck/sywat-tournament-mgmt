@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Public Tournament Results View
  * Path: includes/results/results-tournaments.php
- * Description: Pure presentation and quick-edit controller for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
+ * Description: Pure presentation and quick-edit controller for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
  * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, opt-out shielded script blocks, class-based visibility toggling, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.2
+ * Version: 7.3.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,7 +24,7 @@ if ( ! function_exists( 'sywat_handle_results_quick_edit' ) ) {
                 return;
             }
 
-            if ( ! function_exists( 'sywat_can_edit_scores' ) || ! sywat_can_edit_scores() ) {
+            if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_quick_edit_results' ) || ! sywat_can_quick_edit_results() ) {
                 return;
             }
 
@@ -33,7 +33,14 @@ if ( ! function_exists( 'sywat_handle_results_quick_edit' ) ) {
             $active_slug = sanitize_title( $tourn_name );
             $opt_key     = 'sywat_t_' . $active_slug . '_' . $reg_id;
 
-            $reg = get_option( $opt_key );
+            $reg = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $tourn_name, $reg_id )
+                : get_option( $opt_key );
+
+            if ( ! is_array( $reg ) ) {
+                $reg = get_option( $opt_key );
+            }
+
             if ( $reg && is_array( $reg ) ) {
                 if ( isset( $_POST['archer_name'] ) ) {
                     $clean_name = trim( sanitize_text_field( wp_unslash( $_POST['archer_name'] ) ) );
@@ -101,28 +108,43 @@ if ( ! function_exists( 'sywat_handle_results_quick_edit' ) ) {
                     }
                 }
 
-                update_option( $opt_key, $reg, false );
-                wp_cache_delete( $opt_key, 'options' );
-
-                // Keep tournament master scores & registrations caches synchronized
-                $scores_map = get_option( 'sywat_scores_' . $active_slug, array() );
-                if ( is_array( $scores_map ) && isset( $scores_map[ $reg_id ] ) ) {
-                    $scores_map[ $reg_id ]['score']    = isset( $reg['score'] ) ? intval( $reg['score'] ) : 0;
-                    $scores_map[ $reg_id ]['xs']       = isset( $reg['x_count'] ) ? intval( $reg['x_count'] ) : 0;
-                    if ( isset( $reg['io_count'] ) ) {
-                        $scores_map[ $reg_id ]['io_count'] = intval( $reg['io_count'] );
-                    }
-                    if ( ! empty( $reg['has_io'] ) ) {
-                        $scores_map[ $reg_id ]['has_io'] = 1;
-                    }
-                    $scores_map[ $reg_id ]['saved_at'] = current_time( 'mysql' );
-                    update_option( 'sywat_scores_' . $active_slug, $scores_map, false );
+                if ( empty( $reg['tournament'] ) ) {
+                    $reg['tournament'] = $tourn_name;
+                }
+                if ( empty( $reg['id'] ) ) {
+                    $reg['id'] = $reg_id;
                 }
 
-                $master_regs = get_option( 'sywat_registrations_' . $active_slug, array() );
-                if ( is_array( $master_regs ) && isset( $master_regs[ $reg_id ] ) ) {
-                    $master_regs[ $reg_id ] = $reg;
-                    update_option( 'sywat_registrations_' . $active_slug, $master_regs, false );
+                $is_operational = class_exists( 'SYWAT_Reg_Store' )
+                    && method_exists( 'SYWAT_Reg_Store', 'is_operational_tournament_slug' )
+                    && SYWAT_Reg_Store::is_operational_tournament_slug( $active_slug );
+
+                if ( $is_operational && function_exists( 'sywat_reg_store_upsert_record' ) ) {
+                    sywat_reg_store_upsert_record( $reg );
+                } else {
+                    update_option( $opt_key, $reg, false );
+                    wp_cache_delete( $opt_key, 'options' );
+
+                    // Keep historical tournament master scores & registrations caches synchronized
+                    $scores_map = get_option( 'sywat_scores_' . $active_slug, array() );
+                    if ( is_array( $scores_map ) && isset( $scores_map[ $reg_id ] ) ) {
+                        $scores_map[ $reg_id ]['score'] = isset( $reg['score'] ) ? intval( $reg['score'] ) : 0;
+                        $scores_map[ $reg_id ]['xs']    = isset( $reg['x_count'] ) ? intval( $reg['x_count'] ) : 0;
+                        if ( isset( $reg['io_count'] ) ) {
+                            $scores_map[ $reg_id ]['io_count'] = intval( $reg['io_count'] );
+                        }
+                        if ( ! empty( $reg['has_io'] ) ) {
+                            $scores_map[ $reg_id ]['has_io'] = 1;
+                        }
+                        $scores_map[ $reg_id ]['saved_at'] = current_time( 'mysql' );
+                        update_option( 'sywat_scores_' . $active_slug, $scores_map, false );
+                    }
+
+                    $master_regs = get_option( 'sywat_registrations_' . $active_slug, array() );
+                    if ( is_array( $master_regs ) && isset( $master_regs[ $reg_id ] ) ) {
+                        $master_regs[ $reg_id ] = $reg;
+                        update_option( 'sywat_registrations_' . $active_slug, $master_regs, false );
+                    }
                 }
             }
         }
@@ -595,13 +617,13 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
         }
         unset( $group );
 
-        $can_edit_scores     = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
+        $can_quick_edit      = is_user_logged_in() && function_exists( 'sywat_can_quick_edit_results' ) && sywat_can_quick_edit_results();
         $script_optout_attrs = defined( 'SYWAT_SCRIPT_OPTOUT_ATTRS' ) ? SYWAT_SCRIPT_OPTOUT_ATTRS : '';
 
         // Load active database divisions & styles strictly from DB helpers for staff Quick Edit modal
         $quick_edit_divisions = array();
         $quick_edit_styles    = array();
-        if ( $can_edit_scores ) {
+        if ( $can_quick_edit ) {
             if ( function_exists( 'sywat_get_division_records' ) ) {
                 $div_recs = sywat_get_division_records( false );
                 if ( is_array( $div_recs ) ) {
@@ -773,7 +795,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                                                     <td>
                                                         <div class="sywat-archer-cell-content">
                                                             <strong><?php echo esc_html( $disp_archer_name ); ?></strong>
-                                                            <?php if ( $can_edit_scores && ! empty( $reg_id ) ) : ?>
+                                                            <?php if ( $can_quick_edit && ! empty( $reg_id ) ) : ?>
                                                                 <button type="button"
                                                                         class="sywat-btn sywat-btn-secondary sywat-btn-icon-edit sywat-btn-sm"
                                                                         onclick="openResultsEditModal('<?php echo esc_js( $reg_id ); ?>', '<?php echo esc_js( $raw_edit_name ); ?>', '<?php echo esc_js( $a['division'] ); ?>', '<?php echo esc_js( $gender_val ); ?>', '<?php echo esc_js( $edit_style ); ?>', <?php echo $s_val; ?>, <?php echo $x_val; ?>, <?php echo $io_val; ?>)">
@@ -815,7 +837,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
         </div>
 
         <!-- In-Page Quick Edit Archer Modal Overlay -->
-        <?php if ( $can_edit_scores ) : ?>
+        <?php if ( $can_quick_edit ) : ?>
             <div id="sywat_results_edit_modal" class="sywat-modal-backdrop">
                 <div class="sywat-modal-content sywat-modal-sm">
                     <div class="sywat-modal-header">
