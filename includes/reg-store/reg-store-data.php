@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Atomic Registration Store — Pure Runtime Data Layer
  * Path: includes/reg-store/reg-store-data.php
- * Description: Pure InnoDB query, lock, and transaction engine for {$wpdb->prefix}sywat_registrations. Coordinates Check-In, Registration, Waitlist, Roster, Score Entry, Historical Migration, and Tournament Lifecycle via re-entrant per-tournament MySQL locks, nested-safe SAVEPOINT transactions with deferred post-commit option flushing, SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write rejection), shop-scoped SQL queries, single- and two-argument record lookup/deletion overloads, set-based batch upserts and soft-deletes, atomic tournament rename/purge handlers, atomic SQL seat counting, and 2-second-lookback UTC delta sync queries.
+ * Description: Pure InnoDB query, lock, and transaction engine for {$wpdb->prefix}sywat_registrations. Coordinates Check-In, Registration, Waitlist, Roster, Score Entry, Historical Migration, and Tournament Lifecycle via re-entrant per-tournament MySQL locks, nested-safe SAVEPOINT transactions with deferred post-commit option flushing, SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write rejection), shop-scoped SQL queries (supporting both string shop_id and options-array callers), single- and two-argument record lookup/deletion overloads, DRY set-based batch upserts and soft-deletes, atomic tournament rename/purge handlers, atomic SQL seat counting, and 2-second-lookback UTC delta sync queries.
  * Compliance: Pure data layer — zero HTML/CSS/JS output, zero dbDelta() DDL definitions, zero pure helper definitions, zero single-row SQL/option calls inside batch loops, zero non-SQL side-effects before outermost COMMIT, zero full-blob re-serialization, zero wp_cache_flush(), autoload = false on all dynamic options, zero output at file-include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.0
+ * Version: 1.1.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -455,6 +455,80 @@ if ( ! function_exists( 'sywat_reg_store_flush_legacy_options_post_commit' ) ) {
     }
 }
 
+if ( ! function_exists( 'sywat_reg_store_execute_chunked_upsert_sql' ) ) {
+    /**
+     * Internal DRY set-based SQL writer: inserts or updates normalized registration tuples in
+     * 250-row multi-row INSERT ... ON DUPLICATE KEY UPDATE chunks inside the caller's open transaction.
+     *
+     * @param array $tuples List of normalized row tuples from sywat_reg_store_prepare_row_tuple().
+     * @return bool         True if all SQL chunks succeeded, false on SQL error.
+     */
+    function sywat_reg_store_execute_chunked_upsert_sql( $tuples ) {
+        global $wpdb;
+
+        if ( empty( $tuples ) || ! is_array( $tuples ) ) {
+            return true;
+        }
+
+        $table = sywat_reg_store_table_name();
+
+        foreach ( array_chunk( $tuples, 250 ) as $chunk ) {
+            $placeholders = array();
+            $values       = array();
+
+            foreach ( $chunk as $row ) {
+                $placeholders[] = '(%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d, %d, %d, %d, %s, %s, %s)';
+                $values[]       = $row['tournament_slug'];
+                $values[]       = $row['reg_id'];
+                $values[]       = $row['tournament_name'];
+                $values[]       = $row['shop_id'];
+                $values[]       = $row['line_index'];
+                $values[]       = $row['family_id'];
+                $values[]       = $row['archer_name'];
+                $values[]       = $row['distance'];
+                $values[]       = $row['status'];
+                $values[]       = $row['score'];
+                $values[]       = $row['x_count'];
+                $values[]       = $row['is_inc'];
+                $values[]       = $row['is_historical'];
+                $values[]       = $row['is_deleted'];
+                $values[]       = $row['version'];
+                $values[]       = $row['created_at'];
+                $values[]       = $row['updated_at'];
+                $values[]       = $row['record_json'];
+            }
+
+            $insert_sql = "INSERT INTO {$table} (
+                tournament_slug, reg_id, tournament_name, shop_id, line_index, family_id,
+                archer_name, distance, status, score, x_count, is_inc, is_historical,
+                is_deleted, version, created_at, updated_at, record_json
+            ) VALUES " . implode( ', ', $placeholders ) . "
+            ON DUPLICATE KEY UPDATE
+                tournament_name = VALUES(tournament_name),
+                shop_id = VALUES(shop_id),
+                line_index = VALUES(line_index),
+                family_id = VALUES(family_id),
+                archer_name = VALUES(archer_name),
+                distance = VALUES(distance),
+                status = VALUES(status),
+                score = VALUES(score),
+                x_count = VALUES(x_count),
+                is_inc = VALUES(is_inc),
+                is_historical = VALUES(is_historical),
+                is_deleted = VALUES(is_deleted),
+                version = VALUES(version),
+                updated_at = VALUES(updated_at),
+                record_json = VALUES(record_json)";
+
+            if ( false === $wpdb->query( $wpdb->prepare( $insert_sql, $values ) ) ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
 if ( ! function_exists( 'sywat_reg_store_get_record' ) ) {
     /**
      * Fetch a single active (non-deleted) registration record in O(1).
@@ -634,22 +708,33 @@ if ( ! function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
     /**
      * Retrieve active (non-historical, non-deleted) registration records across tournaments,
      * scoped in SQL WHERE by optional shop_id and active tournament slugs.
+     * Supports passing the second argument as either a string $shop_id or an options array
+     * array( 'shop_id' => '...' ) so callers never trigger PHP 8+ array-to-string TypeErrors.
      *
-     * @param array  $tournaments_map Optional pre-fetched sywat_tournaments_list map.
-     * @param string $shop_id         Optional shop_id to filter at the SQL WHERE level.
-     * @return array                  List of hydrated registration arrays.
+     * @param array        $tournaments_map  Optional pre-fetched sywat_tournaments_list map.
+     * @param string|array $shop_id_or_args  Optional shop_id string or array('shop_id' => string).
+     * @return array                         List of hydrated registration arrays.
      */
-    function sywat_reg_store_get_all_active_records( $tournaments_map = array(), $shop_id = '' ) {
+    function sywat_reg_store_get_all_active_records( $tournaments_map = array(), $shop_id_or_args = '' ) {
         global $wpdb;
 
         if ( ! function_exists( 'sywat_reg_store_hydrate_db_row' ) || ! sywat_reg_store_ensure_ready() ) {
             return array();
         }
 
+        $raw_shop = '';
+        if ( is_array( $shop_id_or_args ) ) {
+            $raw_shop = isset( $shop_id_or_args['shop_id'] ) && is_scalar( $shop_id_or_args['shop_id'] )
+                ? (string) $shop_id_or_args['shop_id']
+                : '';
+        } elseif ( is_scalar( $shop_id_or_args ) ) {
+            $raw_shop = (string) $shop_id_or_args;
+        }
+
         $table      = sywat_reg_store_table_name();
         $clauses    = array( 'is_historical = 0', 'is_deleted = 0' );
         $params     = array();
-        $clean_shop = sanitize_key( (string) $shop_id );
+        $clean_shop = sanitize_key( trim( $raw_shop ) );
 
         if ( $clean_shop !== '' ) {
             $clauses[] = 'shop_id = %s';
@@ -791,10 +876,10 @@ if ( ! function_exists( 'sywat_reg_store_get_line_booked_counts' ) ) {
 if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
     /**
      * Unified set-based persistence engine for 1 to N registration records:
-     * acquires per-tournament mutex, opens nested-safe transaction/SAVEPOINT, executes one bulk
+     * acquires per-tournament mutex, opens nested-safe transaction/SAVEPOINT, executes chunked
      * SELECT ... WHERE reg_id IN (...) FOR UPDATE, verifies optimistic-locking versions in memory,
-     * executes chunked 250-row INSERT ... ON DUPLICATE KEY UPDATE, and queues legacy option sync
-     * strictly for outermost COMMIT.
+     * executes chunked 250-row INSERT ... ON DUPLICATE KEY UPDATE via sywat_reg_store_execute_chunked_upsert_sql(),
+     * and queues legacy option sync strictly for outermost COMMIT.
      *
      * @param string $tourn_name Tournament display name.
      * @param array  $records    List of registration arrays.
@@ -926,69 +1011,19 @@ if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
                     );
                 }
 
+                $tuple['is_deleted']   = 0;
                 $tuples[]              = $tuple;
                 $saved_records[ $rid ] = $tuple['record'];
             }
 
-            $chunks = array_chunk( $tuples, 250 );
-            foreach ( $chunks as $chunk ) {
-                $placeholders = array();
-                $values       = array();
-
-                foreach ( $chunk as $row ) {
-                    $placeholders[] = '(%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d, %d, %d, %d, %s, %s, %s)';
-                    $values[]       = $row['tournament_slug'];
-                    $values[]       = $row['reg_id'];
-                    $values[]       = $row['tournament_name'];
-                    $values[]       = $row['shop_id'];
-                    $values[]       = $row['line_index'];
-                    $values[]       = $row['family_id'];
-                    $values[]       = $row['archer_name'];
-                    $values[]       = $row['distance'];
-                    $values[]       = $row['status'];
-                    $values[]       = $row['score'];
-                    $values[]       = $row['x_count'];
-                    $values[]       = $row['is_inc'];
-                    $values[]       = $row['is_historical'];
-                    $values[]       = $row['is_deleted'];
-                    $values[]       = $row['version'];
-                    $values[]       = $row['created_at'];
-                    $values[]       = $row['updated_at'];
-                    $values[]       = $row['record_json'];
-                }
-
-                $insert_sql = "INSERT INTO {$table} (
-                    tournament_slug, reg_id, tournament_name, shop_id, line_index, family_id,
-                    archer_name, distance, status, score, x_count, is_inc, is_historical,
-                    is_deleted, version, created_at, updated_at, record_json
-                ) VALUES " . implode( ', ', $placeholders ) . "
-                ON DUPLICATE KEY UPDATE
-                    tournament_name = VALUES(tournament_name),
-                    shop_id = VALUES(shop_id),
-                    line_index = VALUES(line_index),
-                    family_id = VALUES(family_id),
-                    archer_name = VALUES(archer_name),
-                    distance = VALUES(distance),
-                    status = VALUES(status),
-                    score = VALUES(score),
-                    x_count = VALUES(x_count),
-                    is_inc = VALUES(is_inc),
-                    is_historical = VALUES(is_historical),
-                    is_deleted = 0,
-                    version = VALUES(version),
-                    updated_at = VALUES(updated_at),
-                    record_json = VALUES(record_json)";
-
-                $res = $wpdb->query( $wpdb->prepare( $insert_sql, $values ) );
-                if ( false === $res ) {
-                    sywat_reg_store_rollback_transaction();
-                    return array(
-                        'success'       => false,
-                        'code'          => 'db_batch_error',
-                        'saved_records' => array(),
-                        'message'       => 'Database error while saving registration records.',
-                    );
-                }
+            if ( ! sywat_reg_store_execute_chunked_upsert_sql( $tuples ) ) {
+                sywat_reg_store_rollback_transaction();
+                return array(
+                    'success'       => false,
+                    'code'          => 'db_batch_error',
+                    'saved_records' => array(),
+                    'message'       => 'Database error while saving registration records.',
+                );
             }
 
             // Queue legacy option sync for execution strictly after outermost COMMIT succeeds
@@ -1120,7 +1155,7 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
             }
             $lookup = $wpdb->get_row(
                 $wpdb->prepare(
-                    "SELECT tournament_slug FROM {$table} WHERE reg_id = %s LIMIT 1",
+                    "SELECT tournament_slug FROM {$table} WHERE reg_id = %s AND is_deleted = 0 LIMIT 1",
                     $clean_id
                 )
             );
@@ -1284,7 +1319,7 @@ if ( ! function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
         $id_list      = array_values( $clean_ids );
         $scope_t_slug = sanitize_title( (string) $tourn_name );
 
-        // Group target reg_ids by tournament_slug in chunked set-based reads
+        // Group target reg_ids by tournament_slug in chunked set-based reads (using idx_reg_id)
         $ids_by_slug = array();
         if ( $scope_t_slug !== '' ) {
             $ids_by_slug[ $scope_t_slug ] = $id_list;
@@ -1479,8 +1514,9 @@ if ( ! function_exists( 'sywat_reg_store_rename_tournament' ) ) {
     /**
      * Atomically migrate all InnoDB registration rows from $old_name to $new_name when a tournament
      * is renamed, acquiring both tournament locks in deterministic lexical order, rewriting
-     * tournament_slug, tournament_name, shop_id, and record_json['tournament'] in chunked set-based
-     * SQL inside a nested-safe transaction, and flushing seeded-slug/cache metadata strictly post-COMMIT.
+     * tournament_slug, tournament_name, shop_id, and record_json['tournament'] via
+     * sywat_reg_store_execute_chunked_upsert_sql() inside a nested-safe transaction, and flushing
+     * seeded-slug/cache metadata strictly post-COMMIT.
      *
      * @param string     $old_name        Previous tournament display name.
      * @param string     $new_name        Updated tournament display name.
@@ -1563,60 +1599,9 @@ if ( ! function_exists( 'sywat_reg_store_rename_tournament' ) ) {
                 }
             }
 
-            if ( ! empty( $tuples ) ) {
-                foreach ( array_chunk( $tuples, 250 ) as $chunk ) {
-                    $placeholders = array();
-                    $values       = array();
-
-                    foreach ( $chunk as $row ) {
-                        $placeholders[] = '(%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d, %d, %d, %d, %s, %s, %s)';
-                        $values[]       = $row['tournament_slug'];
-                        $values[]       = $row['reg_id'];
-                        $values[]       = $row['tournament_name'];
-                        $values[]       = $row['shop_id'];
-                        $values[]       = $row['line_index'];
-                        $values[]       = $row['family_id'];
-                        $values[]       = $row['archer_name'];
-                        $values[]       = $row['distance'];
-                        $values[]       = $row['status'];
-                        $values[]       = $row['score'];
-                        $values[]       = $row['x_count'];
-                        $values[]       = $row['is_inc'];
-                        $values[]       = $row['is_historical'];
-                        $values[]       = $row['is_deleted'];
-                        $values[]       = $row['version'];
-                        $values[]       = $row['created_at'];
-                        $values[]       = $row['updated_at'];
-                        $values[]       = $row['record_json'];
-                    }
-
-                    $insert_sql = "INSERT INTO {$table} (
-                        tournament_slug, reg_id, tournament_name, shop_id, line_index, family_id,
-                        archer_name, distance, status, score, x_count, is_inc, is_historical,
-                        is_deleted, version, created_at, updated_at, record_json
-                    ) VALUES " . implode( ', ', $placeholders ) . "
-                    ON DUPLICATE KEY UPDATE
-                        tournament_name = VALUES(tournament_name),
-                        shop_id = VALUES(shop_id),
-                        line_index = VALUES(line_index),
-                        family_id = VALUES(family_id),
-                        archer_name = VALUES(archer_name),
-                        distance = VALUES(distance),
-                        status = VALUES(status),
-                        score = VALUES(score),
-                        x_count = VALUES(x_count),
-                        is_inc = VALUES(is_inc),
-                        is_historical = VALUES(is_historical),
-                        is_deleted = VALUES(is_deleted),
-                        version = VALUES(version),
-                        updated_at = VALUES(updated_at),
-                        record_json = VALUES(record_json)";
-
-                    if ( false === $wpdb->query( $wpdb->prepare( $insert_sql, $values ) ) ) {
-                        sywat_reg_store_rollback_transaction();
-                        return false;
-                    }
-                }
+            if ( ! empty( $tuples ) && ! sywat_reg_store_execute_chunked_upsert_sql( $tuples ) ) {
+                sywat_reg_store_rollback_transaction();
+                return false;
             }
 
             if ( $old_slug !== $new_slug ) {
