@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Historical TFAA Results AJAX Action Handlers
  * Path: includes/history/history-actions.php
- * Description: Nonce-verified and capability-gated wp_ajax_* endpoints for discovering and permanently persisting historical TFAA seasons, scanning and caching per-season tournament manifests with live import statuses, importing individual or concurrent multi-event batches of historical scorecards in single-process serialized commits, and purging imported historical seasons while retaining discovered manifests.
+ * Description: Nonce-verified and capability-gated wp_ajax_* endpoints for discovering and permanently persisting historical TFAA seasons, scanning and caching per-season tournament manifests with live import statuses, importing individual or concurrent multi-event batches of historical scorecards in single-process serialized commits, and purging imported historical seasons while retaining discovered manifests. Gated by the dedicated sywat_can_import_history() Roles Manager capability.
  * Compliance: Pure AJAX action layer — executes on wp_ajax_* before theme output, pure JSON responses via wp_send_json_*(), zero HTML echo, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -34,9 +34,9 @@ if ( ! function_exists( 'sywat_history_verify_ajax_request' ) ) {
             );
         }
 
-        if ( ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_history' ) || ! sywat_can_import_history() ) {
             wp_send_json_error(
-                array( 'message' => 'Access denied. Season management privileges are required.' ),
+                array( 'message' => 'Access denied. Historical TFAA Importer access is required.' ),
                 403
             );
         }
@@ -365,8 +365,8 @@ if ( ! function_exists( 'sywat_ajax_history_import_tournament_batch' ) ) {
             $end_date    = isset( $raw_item['end_date'] ) ? sanitize_text_field( (string) $raw_item['end_date'] ) : '';
             $event_type  = isset( $raw_item['event_type'] ) ? sanitize_text_field( (string) $raw_item['event_type'] ) : 'SYWAT';
 
-            $key               = 'item_' . $idx;
-            $event_url         = $event_id > 0 ? 'https://texasfieldarchery.org/results/' . $event_id : '';
+            $key                = 'item_' . $idx;
+            $event_url          = $event_id > 0 ? 'https://texasfieldarchery.org/results/' . $event_id : '';
             $normalized[ $key ] = array(
                 'event_id'    => $event_id,
                 'event_url'   => $event_url,
