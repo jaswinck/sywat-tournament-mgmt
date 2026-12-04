@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Atomic Registration Store — Controller Shell & Entry Point
  * Path: includes/reg-store/class-sywat-reg-store.php
- * Description: Controller shell for the {$wpdb->prefix}sywat_registrations InnoDB sub-module. Defines SYWAT_REG_STORE_SCHEMA_VERSION, loads the pure helper and runtime data layers, lazy-loads reg-store-install.php strictly on activation or pending schema/backfill setup, and registers a zero-overhead pre_option read bridge so legacy readers of sywat_registrations_{slug} and sywat_scores_{slug} receive live InnoDB records for operational tournaments without full-blob re-serialization while historical archives fall through untouched.
+ * Description: Controller shell for the {$wpdb->prefix}sywat_registrations InnoDB sub-module. Defines SYWAT_REG_STORE_SCHEMA_VERSION (1.1.0), loads the pure helper and runtime data layers, lazy-loads reg-store-install.php strictly on activation or pending schema/backfill setup (provisioning idx_reg_id on existing installs seamlessly), and registers a zero-overhead pre_option read bridge so legacy readers of sywat_registrations_{slug} and sywat_scores_{slug} receive live InnoDB records for operational tournaments without full-blob re-serialization while historical archives fall through untouched.
  * Compliance: Pure controller shell — zero HTML/CSS/JS output, zero raw $wpdb queries, zero update_option() calls, zero loops, zero output at file-include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! defined( 'SYWAT_REG_STORE_SCHEMA_VERSION' ) ) {
-    define( 'SYWAT_REG_STORE_SCHEMA_VERSION', '1.0.0' );
+    define( 'SYWAT_REG_STORE_SCHEMA_VERSION', '1.1.0' );
 }
 
 require_once __DIR__ . '/reg-store-helpers.php';
@@ -37,7 +37,7 @@ if ( ! class_exists( 'SYWAT_Reg_Store' ) ) {
 
         /**
          * Plugin activation entry point: lazy-load the install layer, provision the InnoDB table,
-         * and run the one-time active-tournament backfill.
+         * and run the one-time active-tournament backfill when not yet completed.
          *
          * @return bool True on successful schema provisioning, false otherwise.
          */
@@ -51,7 +51,7 @@ if ( ! class_exists( 'SYWAT_Reg_Store' ) ) {
                 return false;
             }
 
-            if ( function_exists( 'sywat_reg_store_backfill_active_tournaments' ) ) {
+            if ( get_option( 'sywat_reg_store_backfill_v1_done', '' ) !== '1' && function_exists( 'sywat_reg_store_backfill_active_tournaments' ) ) {
                 sywat_reg_store_backfill_active_tournaments();
             }
 
@@ -59,7 +59,7 @@ if ( ! class_exists( 'SYWAT_Reg_Store' ) ) {
         }
 
         /**
-         * Lightweight init hook ensuring first-run schema/backfill initialization completes cleanly
+         * Lightweight init hook ensuring first-run or schema-version upgrade initialization completes cleanly
          * while incurring zero SQL queries on normal weekend requests once flags are set.
          *
          * @return void
@@ -122,7 +122,6 @@ if ( ! class_exists( 'SYWAT_Reg_Store' ) ) {
             }
 
             $in_bridge = true;
-
             try {
                 if ( ! self::is_operational_tournament_slug( $t_slug ) ) {
                     return $pre;
