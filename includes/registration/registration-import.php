@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Bulk Spreadsheet Import & Template Download Handler (.xlsx, .csv)
  * Path: includes/registration/registration-import.php
- * Description: Handles tournament-aware 8-column .xlsx template downloads on template_redirect and processes strict 8-column roster imports (with distance-neutral 3-tier Category / Rate selection: Cub, Youth, Adult) using hoisted O(1) lookups, canonical shorthand/full line-time matching, canonical official archer name & verified division resolution (Member DB + 18-month TFAA history) without guessing divisions for unmatched shooters, First+Last duplicate prevention, deterministic household grouping, Paid/Unpaid Check-In mapping, Waitlist overflow, and atomic MySQL transaction batching.
- * Compliance: Pure action/import layer — delegates OpenXML/ZIP operations to sywat-spreadsheet-helpers.php, zero output at include time, zero inline styles, O(1) hashtable lookups, omitted closing PHP tag.
+ * Description: Handles tournament-aware 8-column .xlsx template downloads on template_redirect and processes strict 8-column roster imports (with distance-neutral 3-tier Category / Rate selection: Cub, Youth, Adult) using hoisted O(1) lookups, canonical shorthand/full line-time matching, canonical official archer name & verified division resolution (Member DB + 18-month TFAA history) without guessing divisions for unmatched shooters, First+Last duplicate prevention, deterministic household grouping, Paid/Unpaid Check-In mapping, Waitlist overflow, per-tournament MySQL advisory locking (sywat_reg_store_acquire_lock) with fresh InnoDB capacity reads, and set-based batch persistence inside a nested-safe InnoDB transaction.
+ * Compliance: Pure action/import layer — delegates OpenXML/ZIP operations to sywat-spreadsheet-helpers.php, zero output at include time, zero inline styles, O(1) hashtable lookups, per-tournament locking, set-based batch persistence, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.4.5
+ * Version: 7.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -127,6 +127,8 @@ if ( ! function_exists( 'sywat_handle_download_import_template' ) ) {
 
 /**
  * Validate, group, price, and persist shooters uploaded via the 8-column spreadsheet modal (.xlsx or .csv).
+ * Acquires the per-tournament MySQL advisory lock, refreshes authoritative InnoDB registrations,
+ * and commits all imported rows in a single set-based batch inside a nested-safe transaction.
  *
  * @param string $tourn_name       Selected tournament name (unslashed).
  * @param string $target_line_idx  Fallback line index (unused when spreadsheet specifies Line Day & Line Time).
@@ -252,7 +254,7 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
             );
         }
 
-        // 4. Hoist All Lookups & O(1) Hashtables Outside Iteration Loops
+        // 4. Hoist Non-Lock Lookups & O(1) Validation Hashtables Outside Iteration Loops
         $t_profiles       = function_exists( 'sywat_get_tournament_pricing_profiles' ) ? sywat_get_tournament_pricing_profiles( $t_data ) : array();
         $default_prof     = ! empty( $t_profiles ) ? reset( $t_profiles ) : array();
         $default_prof_key = is_array( $default_prof ) && ! empty( $default_prof['slug'] ) ? $default_prof['slug'] : 'indoor';
@@ -272,41 +274,6 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                 'fl'    => ( count( $parts ) >= 2 ) ? ( reset( $parts ) . '___' . end( $parts ) ) : $norm,
             );
         };
-
-        // O(1) Duplicate & Active Line Occupancy Maps (indexed by both Exact and First+Last keys)
-        $dup_lookup       = array();
-        $line_dist_counts = array();
-        if ( is_array( $registrations ) ) {
-            foreach ( $registrations as $ex ) {
-                if ( ! is_array( $ex ) || ! isset( $ex['tournament'], $ex['line_index'], $ex['name'], $ex['status'] ) ) {
-                    continue;
-                }
-                if ( strcasecmp( trim( (string) $ex['tournament'] ), trim( $tourn_name ) ) !== 0 ) {
-                    continue;
-                }
-                $ex_status = trim( (string) $ex['status'] );
-                if ( strcasecmp( $ex_status, 'Cancelled' ) === 0 ) {
-                    continue;
-                }
-                $ex_line = trim( (string) $ex['line_index'] );
-                $ex_dist = isset( $ex['distance'] ) ? trim( (string) $ex['distance'] ) : '20yd';
-                $ex_keys = $build_match_keys( $ex['name'] );
-
-                if ( $ex_keys['exact'] !== '' ) {
-                    $dup_lookup[ $ex_line . '|' . strtolower( $ex_dist ) . '|ex|' . $ex_keys['exact'] ] = true;
-                }
-                if ( $ex_keys['fl'] !== '' && strpos( $ex_keys['fl'], '___' ) !== false ) {
-                    $dup_lookup[ $ex_line . '|' . strtolower( $ex_dist ) . '|fl|' . $ex_keys['fl'] ] = true;
-                }
-
-                if ( strcasecmp( $ex_status, 'Waitlist' ) !== 0 ) {
-                    if ( ! isset( $line_dist_counts[ $ex_line ][ $ex_dist ] ) ) {
-                        $line_dist_counts[ $ex_line ][ $ex_dist ] = 0;
-                    }
-                    $line_dist_counts[ $ex_line ][ $ex_dist ]++;
-                }
-            }
-        }
 
         // Canonical time normalizer: unifies '10AM', '10:00 AM', '06:30 PM', '6:30PM' -> '1000am', '630pm'
         $has_norm_time_fn     = function_exists( 'sywat_normalize_import_line_time' );
@@ -362,14 +329,14 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                 );
 
                 if ( $day !== '' && $time !== '' ) {
-                    $t_tok = $canonical_time_token( $time );
-                    $key1  = strtolower( preg_replace( '/[^a-z0-9]/i', '', $day ) ) . $t_tok;
+                    $t_tok                      = $canonical_time_token( $time );
+                    $key1                       = strtolower( preg_replace( '/[^a-z0-9]/i', '', $day ) ) . $t_tok;
                     $line_token_to_idx[ $key1 ] = $idx_str;
                 }
                 if ( $l_name !== '' ) {
                     if ( preg_match( '/^(friday|saturday|sunday)\s+(.+)$/i', $l_name, $lm ) ) {
-                        $d_tok  = strtolower( $lm[1] );
-                        $t_tok2 = $canonical_time_token( $lm[2] );
+                        $d_tok                                  = strtolower( $lm[1] );
+                        $t_tok2                                 = $canonical_time_token( $lm[2] );
                         $line_token_to_idx[ $d_tok . $t_tok2 ] = $idx_str;
                     }
                     $raw_lbl_tok = strtolower( preg_replace( '/[^a-z0-9]/i', '', $l_name ) );
@@ -512,22 +479,69 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import aborted due to formatting errors.</div>';
         }
 
-        // Pass 2: Memoized Canonical Profile/Fee Resolution & Atomic Transactional Persistence
-        $imported_count   = 0;
-        $waitlisted_count = 0;
-        $skipped_dup      = 0;
-        $touched_fams     = array();
-        $profile_cache    = array();
-        $fee_cache        = array();
-        $now_mysql        = current_time( 'mysql' );
-        $has_persist_fn   = function_exists( 'sywat_waitlist_persist_record' );
-        $has_resolve_fn   = function_exists( 'sywat_resolve_archer_intake_profile' );
-        $has_norm_div_fn  = function_exists( 'sywat_shooting_styles_normalize_division' );
-        $has_fee_fn       = function_exists( 'sywat_get_archer_individual_fee' );
-
-        $wpdb->query( 'START TRANSACTION' );
+        // Acquire per-tournament lock before reading authoritative capacity & committing batch import
+        $lock_acquired = false;
+        if ( function_exists( 'sywat_reg_store_acquire_lock' ) ) {
+            $lock_acquired = sywat_reg_store_acquire_lock( $t_slug, 10 );
+            if ( ! $lock_acquired ) {
+                $GLOBALS['sywat_import_modal_error'] = 'Another staff member is currently saving registrations for this tournament. Please try again in a moment.';
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import paused: Tournament is momentarily busy.</div>';
+            }
+        }
 
         try {
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                $registrations = sywat_reg_store_get_tournament_records( $tourn_name, array( 'exclude_historical' => true ) );
+            }
+
+            // O(1) Duplicate & Active Line Occupancy Maps (indexed by both Exact and First+Last keys)
+            $dup_lookup       = array();
+            $line_dist_counts = array();
+            if ( is_array( $registrations ) ) {
+                foreach ( $registrations as $ex ) {
+                    if ( ! is_array( $ex ) || ! isset( $ex['tournament'], $ex['line_index'], $ex['name'], $ex['status'] ) ) {
+                        continue;
+                    }
+                    if ( strcasecmp( trim( (string) $ex['tournament'] ), trim( $tourn_name ) ) !== 0 ) {
+                        continue;
+                    }
+                    $ex_status = trim( (string) $ex['status'] );
+                    if ( strcasecmp( $ex_status, 'Cancelled' ) === 0 ) {
+                        continue;
+                    }
+                    $ex_line = trim( (string) $ex['line_index'] );
+                    $ex_dist = isset( $ex['distance'] ) ? trim( (string) $ex['distance'] ) : '20yd';
+                    $ex_keys = $build_match_keys( $ex['name'] );
+
+                    if ( $ex_keys['exact'] !== '' ) {
+                        $dup_lookup[ $ex_line . '|' . strtolower( $ex_dist ) . '|ex|' . $ex_keys['exact'] ] = true;
+                    }
+                    if ( $ex_keys['fl'] !== '' && strpos( $ex_keys['fl'], '___' ) !== false ) {
+                        $dup_lookup[ $ex_line . '|' . strtolower( $ex_dist ) . '|fl|' . $ex_keys['fl'] ] = true;
+                    }
+
+                    if ( strcasecmp( $ex_status, 'Waitlist' ) !== 0 ) {
+                        if ( ! isset( $line_dist_counts[ $ex_line ][ $ex_dist ] ) ) {
+                            $line_dist_counts[ $ex_line ][ $ex_dist ] = 0;
+                        }
+                        $line_dist_counts[ $ex_line ][ $ex_dist ]++;
+                    }
+                }
+            }
+
+            // Pass 2: Memoized Canonical Profile/Fee Resolution & Batch Staging
+            $imported_count     = 0;
+            $waitlisted_count   = 0;
+            $skipped_dup        = 0;
+            $touched_fams       = array();
+            $profile_cache      = array();
+            $fee_cache          = array();
+            $records_to_persist = array();
+            $now_mysql          = current_time( 'mysql' );
+            $has_resolve_fn     = function_exists( 'sywat_resolve_archer_intake_profile' );
+            $has_norm_div_fn    = function_exists( 'sywat_shooting_styles_normalize_division' );
+            $has_fee_fn         = function_exists( 'sywat_get_archer_individual_fee' );
+
             foreach ( $parsed_shooters as $s ) {
                 $line_idx    = $s['line_idx'];
                 $dist_val    = $s['distance'];
@@ -591,7 +605,7 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                 $max_capacity  = ( $dist_val === 'Cub' ) ? $l_meta['cap_Cub'] : $l_meta['cap_20yd'];
                 $is_waitlist   = ( $l_meta['is_closed'] || $current_count >= $max_capacity );
 
-                $new_reg = array(
+                $records_to_persist[] = array(
                     'id'              => uniqid( 'reg_' ),
                     'tournament'      => $tourn_name,
                     'line_index'      => $line_idx,
@@ -614,13 +628,6 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                     'created_at'      => $now_mysql,
                 );
 
-                if ( $has_persist_fn ) {
-                    sywat_waitlist_persist_record( $new_reg, $registrations );
-                } else {
-                    update_option( 'sywat_t_' . $t_slug . '_' . $new_reg['id'], $new_reg, false );
-                    $registrations[] = $new_reg;
-                }
-
                 $dup_lookup[ $ex_dup_key ] = true;
                 if ( $fl_dup_key !== '' ) {
                     $dup_lookup[ $fl_dup_key ] = true;
@@ -642,18 +649,60 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                 }
             }
 
-            // Pass 3: Reconcile per-line Family Caps automatically for any touched households
-            if ( ! empty( $touched_fams ) && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
-                foreach ( $touched_fams as $tf ) {
-                    sywat_waitlist_recalculate_line_family_fees( $tourn_name, $tf['line_idx'], $tf['family_id'], $registrations, $t_lines );
+            // Pass 3: Atomic Set-Based Batch Persistence & Per-Line Family Cap Reconciliation
+            if ( ! empty( $records_to_persist ) ) {
+                $tx_started = false;
+                if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                    $tx_started = sywat_reg_store_begin_transaction();
+                } else {
+                    $wpdb->query( 'START TRANSACTION' );
+                    $tx_started = true;
+                }
+
+                try {
+                    if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                        sywat_waitlist_persist_records_batch( $tourn_name, $records_to_persist, $registrations );
+                    } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                        sywat_reg_store_upsert_batch( $tourn_name, $records_to_persist );
+                        foreach ( $records_to_persist as $persisted_rec ) {
+                            $registrations[] = $persisted_rec;
+                        }
+                    } else {
+                        foreach ( $records_to_persist as $persisted_rec ) {
+                            update_option( 'sywat_t_' . $t_slug . '_' . $persisted_rec['id'], $persisted_rec, false );
+                            $registrations[] = $persisted_rec;
+                        }
+                    }
+
+                    if ( ! empty( $touched_fams ) && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
+                        foreach ( $touched_fams as $tf ) {
+                            sywat_waitlist_recalculate_line_family_fees( $tourn_name, $tf['line_idx'], $tf['family_id'], $registrations, $t_lines );
+                        }
+                    }
+
+                    if ( $tx_started ) {
+                        if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                            sywat_reg_store_commit_transaction();
+                        } else {
+                            $wpdb->query( 'COMMIT' );
+                        }
+                    }
+                } catch ( \Throwable $e ) {
+                    if ( $tx_started ) {
+                        if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                            sywat_reg_store_rollback_transaction();
+                        } else {
+                            $wpdb->query( 'ROLLBACK' );
+                        }
+                    }
+                    $GLOBALS['sywat_import_modal_error'] = 'Database error during batch import: ' . esc_html( $e->getMessage() );
+                    return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import failed and was rolled back safely.</div>';
                 }
             }
-
-            $wpdb->query( 'COMMIT' );
-        } catch ( Exception $e ) {
-            $wpdb->query( 'ROLLBACK' );
-            $GLOBALS['sywat_import_modal_error'] = 'Database error during batch import: ' . esc_html( $e->getMessage() );
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import failed and was rolled back safely.</div>';
+        } finally {
+            if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                sywat_reg_store_release_lock( $t_slug );
+            }
         }
 
         if ( $imported_count === 0 && $waitlisted_count === 0 ) {
