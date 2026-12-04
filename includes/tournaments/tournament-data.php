@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Tournament Data Access, Calculation & Scraping Engines
  * Path: includes/tournaments/tournament-data.php
- * Description: Provides season/tournament retrieval (with automatic default active-season recovery if sywat_seasons_list was saved without an active season), normalized season slug/title filtering in sywat_get_master_portal_data() so initial load and Season dropdown selections filter reliably across slug and display-name formats, indexed non-historical registration loading (preventing full-table scans across 30,000+ archived "_hist_" rows in wp_options), automatic slug-to-title reconciliation, TFAA schedule scraping, deterministic chronological/shop event sorting, and safe chronological re-sequencing.
- * Compliance: Zero HTML output at include time, O(N) hoisted sorting via shared helper, indexed prefix option queries, omitted closing PHP tag.
+ * Description: Provides season/tournament retrieval (with automatic default active-season recovery if sywat_seasons_list was saved without an active season), normalized season slug/title filtering in sywat_get_master_portal_data() so initial load and Season dropdown selections filter reliably across slug and display-name formats, indexed InnoDB registration loading via {$wpdb->prefix}sywat_registrations (preventing full-table scans across 30,000+ archived "_hist_" rows in wp_options and eliminating write-during-read option mutations), TFAA schedule scraping, deterministic chronological/shop event sorting, and set-based chronological re-sequencing.
+ * Compliance: Zero HTML output at include time, O(N) hoisted sorting via shared helper, indexed InnoDB queries, set-based tournament rename SQL, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.1.7
+ * Version: 8.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -103,16 +103,21 @@ if ( ! function_exists( 'sywat_get_active_season' ) ) {
 }
 
 /**
- * Retrieves archer registrations from database storage.
+ * Retrieves archer registrations from the indexed InnoDB store (with legacy option fallback).
  */
 if ( ! function_exists( 'sywat_get_registrations' ) ) {
     function sywat_get_registrations( $t_name = '' ) {
         if ( ! empty( $t_name ) ) {
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                return sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => true ) );
+            }
             $t_slug = sanitize_title( $t_name );
             $regs   = get_option( 'sywat_registrations_' . $t_slug, array() );
             if ( is_array( $regs ) && ! empty( $regs ) ) {
                 return array_values( $regs );
             }
+        } elseif ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+            return sywat_reg_store_get_all_active_records();
         }
 
         $global_regs = get_option( 'sywat_registrations', array() );
@@ -130,9 +135,8 @@ if ( ! function_exists( 'sywat_get_registrations' ) ) {
 }
 
 /**
- * Queries wp_options using indexed tournament slug prefixes (`sywat_t_{slug}_%`) strictly
- * for non-historical tournaments (or a single target tournament), avoiding unindexed full-table
- * scans across tens of thousands of archived historical TFAA scorecard records.
+ * Legacy fallback: queries wp_options using indexed tournament slug prefixes (`sywat_t_{slug}_%`)
+ * strictly when the InnoDB registration store is unavailable.
  *
  * @param array  $tournaments       Optional pre-fetched sywat_tournaments_list map.
  * @param string $single_tournament Optional single tournament name to scope exclusively.
@@ -193,7 +197,7 @@ if ( ! function_exists( 'sywat_query_active_tournament_option_rows' ) ) {
 
 /**
  * Retrieves all individual archer registration records across active (non-historical) tournaments
- * using indexed tournament prefix queries in wp_options.
+ * directly from the indexed {$wpdb->prefix}sywat_registrations InnoDB table (with wp_options fallback).
  *
  * @param array  $tournaments       Optional pre-fetched sywat_tournaments_list map.
  * @param string $single_tournament Optional single tournament name to scope exclusively.
@@ -201,6 +205,17 @@ if ( ! function_exists( 'sywat_query_active_tournament_option_rows' ) ) {
  */
 if ( ! function_exists( 'sywat_get_all_registrations' ) ) {
     function sywat_get_all_registrations( $tournaments = array(), $single_tournament = '' ) {
+        if ( $single_tournament !== '' && function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+            return sywat_reg_store_get_tournament_records(
+                $single_tournament,
+                array( 'exclude_historical' => true )
+            );
+        }
+
+        if ( $single_tournament === '' && function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+            return sywat_reg_store_get_all_active_records( $tournaments );
+        }
+
         $registrations = array();
         $results       = sywat_query_active_tournament_option_rows( $tournaments, $single_tournament );
 
@@ -662,8 +677,8 @@ if ( ! function_exists( 'sywat_process_schedule_import_rows' ) ) {
 
 /**
  * Re-sequences tournaments chronologically for a specific shop and season,
- * migrating all associated archer registrations directly in wp_options while skipping
- * archived historical_import records.
+ * migrating all associated archer registrations via set-based InnoDB SQL
+ * (sywat_reg_store_rename_tournament) while skipping archived historical_import records.
  */
 if ( ! function_exists( 'sywat_resequence_shop_tournaments' ) ) {
     function sywat_resequence_shop_tournaments( $shop_id, $season_slug, &$tournaments, &$active_tournaments, &$registrations ) {
@@ -762,6 +777,8 @@ if ( ! function_exists( 'sywat_resequence_shop_tournaments' ) ) {
             }
         }
 
+        $has_reg_store_rename = function_exists( 'sywat_reg_store_rename_tournament' );
+
         foreach ( $temp_rebuilt as $new_name => $item ) {
             $old_name = $item['old_name'];
             $t_data   = $item['data'];
@@ -773,7 +790,7 @@ if ( ! function_exists( 'sywat_resequence_shop_tournaments' ) ) {
 
             $dates = get_option( 'sywat_dates_' . $old_slug );
             if ( $dates ) {
-                update_option( 'sywat_dates_' . $new_slug, $dates );
+                update_option( 'sywat_dates_' . $new_slug, $dates, false );
                 if ( $old_slug !== $new_slug ) {
                     delete_option( 'sywat_dates_' . $old_slug );
                 }
@@ -784,34 +801,45 @@ if ( ! function_exists( 'sywat_resequence_shop_tournaments' ) ) {
                 $active_tournaments[] = $new_name;
             }
 
-            foreach ( $registrations as &$reg ) {
-                if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
-                    if ( $old_slug !== $new_slug ) {
-                        delete_option( 'sywat_t_' . $old_slug . '_' . $reg['id'] );
+            if ( $has_reg_store_rename ) {
+                sywat_reg_store_rename_tournament( $old_name, $new_name );
+                foreach ( $registrations as &$reg ) {
+                    if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
+                        $reg['tournament'] = $new_name;
                     }
-                    $reg['tournament'] = $new_name;
-                    update_option( 'sywat_t_' . $new_slug . '_' . $reg['id'], $reg, false );
                 }
+                unset( $reg );
+            } else {
+                foreach ( $registrations as &$reg ) {
+                    if ( isset( $reg['tournament'] ) && ( strcasecmp( $reg['tournament'], $old_name ) === 0 || sanitize_title( $reg['tournament'] ) === $old_slug ) ) {
+                        if ( $old_slug !== $new_slug ) {
+                            delete_option( 'sywat_t_' . $old_slug . '_' . $reg['id'] );
+                        }
+                        $reg['tournament'] = $new_name;
+                        update_option( 'sywat_t_' . $new_slug . '_' . $reg['id'], $reg, false );
+                    }
+                }
+                unset( $reg );
             }
-            unset( $reg );
         }
 
         $active_tournaments = array_values( array_unique( $active_tournaments ) );
-        update_option( 'sywat_tournaments_list', $tournaments );
-        update_option( 'sywat_active_tournaments', $active_tournaments );
+        update_option( 'sywat_tournaments_list', $tournaments, false );
+        update_option( 'sywat_active_tournaments', $active_tournaments, false );
     }
 }
 
 /**
  * Master Data Retrieval Engine for Admin Portal & Views.
  * Resolves the active or requested competition season (supporting both canonical slug keys
- * and display names such as "2026–2027 Indoor"), reconciles any active registration records
- * whose tournament slug matches a configured tournament, and queries strictly non-historical
- * tournament prefixes so archived TFAA scorecards never slow down portal paint.
+ * and display names such as "2026–2027 Indoor") and queries strictly non-historical
+ * registrations from the indexed {$wpdb->prefix}sywat_registrations InnoDB table (zero
+ * write-during-read side effects).
  */
 if ( ! function_exists( 'sywat_get_master_portal_data' ) ) {
     function sywat_get_master_portal_data() {
         $can_manage_seasons = function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons();
+        $can_view_all_shops = function_exists( 'sywat_can_view_all_shops' ) ? sywat_can_view_all_shops() : $can_manage_seasons;
         $can_access_desk    = function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk();
         $can_edit_scores    = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
 
@@ -876,46 +904,25 @@ if ( ! function_exists( 'sywat_get_master_portal_data' ) ) {
         // Build normalized season match tokens so both slug keys ("indoor-2026-2027") and display titles ("2026–2027 Indoor") match
         $allowed_season_tokens = array();
         if ( $selected_season !== '' ) {
-            $allowed_season_tokens[ strtolower( $selected_season ) ]       = true;
-            $allowed_season_tokens[ sanitize_title( $selected_season ) ]   = true;
+            $allowed_season_tokens[ strtolower( $selected_season ) ]     = true;
+            $allowed_season_tokens[ sanitize_title( $selected_season ) ] = true;
             if ( isset( $seasons[ $selected_season ] ) && is_array( $seasons[ $selected_season ] ) && ! empty( $seasons[ $selected_season ]['name'] ) ) {
-                $sel_s_name                                                = trim( (string) $seasons[ $selected_season ]['name'] );
-                $allowed_season_tokens[ strtolower( $sel_s_name ) ]        = true;
-                $allowed_season_tokens[ sanitize_title( $sel_s_name ) ]    = true;
+                $sel_s_name                                             = trim( (string) $seasons[ $selected_season ]['name'] );
+                $allowed_season_tokens[ strtolower( $sel_s_name ) ]     = true;
+                $allowed_season_tokens[ sanitize_title( $sel_s_name ) ] = true;
             }
         }
 
-        // Map normalized tournament slugs to their canonical key in $tournaments
-        $slug_to_canonical = array();
-        foreach ( array_keys( $tournaments ) as $canonical_name ) {
-            $t_slug = sanitize_title( $canonical_name );
-            if ( ! empty( $t_slug ) && ! isset( $slug_to_canonical[ $t_slug ] ) ) {
-                $slug_to_canonical[ $t_slug ] = $canonical_name;
-            }
-        }
-
-        $registrations = array();
-        $results       = sywat_query_active_tournament_option_rows( $tournaments );
-
-        if ( is_array( $results ) ) {
-            foreach ( $results as $row ) {
-                $reg_data = maybe_unserialize( $row->option_value );
-                if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
-                    if ( ! empty( $reg_data['tournament'] ) ) {
-                        $reg_t_slug = sanitize_title( $reg_data['tournament'] );
-                        if ( isset( $slug_to_canonical[ $reg_t_slug ] ) && $reg_data['tournament'] !== $slug_to_canonical[ $reg_t_slug ] ) {
-                            $canonical_title        = $slug_to_canonical[ $reg_t_slug ];
-                            $reg_data['tournament'] = $canonical_title;
-                            update_option( $row->option_name, $reg_data, false );
-                        }
-                    }
-                    $registrations[] = $reg_data;
-                }
-            }
-        }
-
-        if ( empty( $registrations ) ) {
-            $registrations = sywat_get_registrations();
+        // Load active (non-historical) registrations from indexed InnoDB store (zero write-during-read mutations)
+        if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+            $registrations = sywat_reg_store_get_all_active_records(
+                $tournaments,
+                array(
+                    'shop_id' => ! $can_view_all_shops ? $user_shop_id : '',
+                )
+            );
+        } else {
+            $registrations = sywat_get_all_registrations( $tournaments );
         }
 
         $scoped_tournaments = array();
@@ -933,7 +940,7 @@ if ( ! function_exists( 'sywat_get_master_portal_data' ) ) {
                 }
             }
 
-            if ( $can_manage_seasons || $t_shop === $user_shop_id ) {
+            if ( $can_view_all_shops || $t_shop === $user_shop_id ) {
                 $scoped_tournaments[ $t_name ] = $t_data;
                 if ( isset( $all_shops[ $t_shop ]['name'] ) ) {
                     $filter_shops[ $t_shop ] = $all_shops[ $t_shop ]['name'];
