@@ -2,10 +2,10 @@
 /**
  * POC Sub-Module: TFAA Gender & Pro Status Reconciliation Engine
  * Path: includes/members/reconcile/tfaa-reconcile-engine.php
- * Description: Enterprise-scalable, transaction-batched POC utility comparing synced TFAA shooter records (sywat_shooter_genders_cache and active registration records from the indexed {$wpdb->prefix}sywat_registrations InnoDB store with legacy wp_options fallback) against the unified Member Directory (Primary Heads, Household Dependents, and Unassigned Pool) to backfill missing gender/pro attributes and surface unmatched TFAA names with server-side pagination.
+ * Description: Enterprise-scalable, transaction-batched POC utility comparing synced TFAA shooter records (sywat_shooter_genders_cache and active registration records from the indexed {$wpdb->prefix}sywat_registrations InnoDB store with legacy wp_options fallback) against the unified Member Directory (Primary Heads, Household Dependents, and Unassigned Pool) to backfill missing gender/pro attributes and surface unmatched TFAA names with server-side pagination. Gated by the dedicated sywat_can_import_reset_members() Roles Manager capability.
  * Compliance: Zero HTML layout templates, zero O(N^2) loops, indexed InnoDB store reads, scalar ID verification in batch writes, explicit MySQL transaction batching with cache suspension, omitted closing PHP tag. Self-contained for clean removal post-POC.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -477,8 +477,8 @@ if ( ! function_exists( 'sywat_handle_tfaa_reconcile_post' ) ) {
     function sywat_handle_tfaa_reconcile_post() {
         global $wpdb;
 
-        if ( ! current_user_can( 'administrator' ) ) {
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Only administrators can reconcile TFAA member data.</div>';
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_reset_members' ) || ! sywat_can_import_reset_members() ) {
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Member Import / Reconciliation access is required.</div>';
         }
 
         $reconcile_mode  = isset( $_POST['reconcile_mode'] ) ? sanitize_text_field( wp_unslash( $_POST['reconcile_mode'] ) ) : 'selected';
