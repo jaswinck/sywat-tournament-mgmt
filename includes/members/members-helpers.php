@@ -5,7 +5,7 @@
  * Description: Pure formatting utilities, internal System ID generation, NFAA ID resolution, DOB age division calculators, NFAA expiration status matchers (with Shop / Club dual-role detection and role-based validation guardrails), gender options dictionary, US state resolution, accommodations maps, board hierarchy sorter (optimized with O(N) computational hoisting to eliminate N+1 query bottlenecks), board position to WordPress role mapping dictionary (including complete Field Governor district mappings), household sub-profile management utilities with robust dual key/property system ID resolution, and backward-compatible delegation to the shared Archer Identity Engine (includes/common/sywat-archer-identity-helpers.php).
  * Compliance: Zero HTML output. Returns standardized data arrays and clean scalar values. Data retrieval queries isolated to members-data.php. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 6.5.2
+ * Version: 6.5.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -195,13 +195,13 @@ if ( ! function_exists( 'sywat_get_user_system_id' ) ) {
     function sywat_get_user_system_id( $user_id ) {
         $user_id   = intval( $user_id );
         $system_id = get_user_meta( $user_id, 'sywat_system_id', true );
-        
+
         if ( empty( $system_id ) && $user_id > 0 ) {
             $legacy_id = get_user_meta( $user_id, 'sywat_tfaa_number', true );
             $system_id = ! empty( $legacy_id ) ? $legacy_id : sywat_generate_unique_system_id();
             update_user_meta( $user_id, 'sywat_system_id', $system_id );
         }
-        
+
         return $system_id;
     }
 }
@@ -216,11 +216,11 @@ if ( ! function_exists( 'sywat_get_user_nfaa_id' ) ) {
     function sywat_get_user_nfaa_id( $user_id ) {
         $user_id = intval( $user_id );
         $nfaa_id = get_user_meta( $user_id, 'sywat_nfaa_number', true );
-        
+
         if ( empty( $nfaa_id ) ) {
             $nfaa_id = get_user_meta( $user_id, 'sywat_tfaa_number', true );
         }
-        
+
         return ! empty( $nfaa_id ) ? $nfaa_id : 'Unassigned';
     }
 }
@@ -239,11 +239,11 @@ if ( ! function_exists( 'sywat_get_user_board_position_labels' ) ) {
         }
 
         $all_positions = function_exists( 'sywat_get_tfaa_board_positions_list' ) ? sywat_get_tfaa_board_positions_list() : array();
-        $labels = array();
+        $labels        = array();
 
         foreach ( $positions as $pos_key ) {
-            if ( isset( $all_positions[$pos_key] ) ) {
-                $labels[$pos_key] = $all_positions[$pos_key];
+            if ( isset( $all_positions[ $pos_key ] ) ) {
+                $labels[ $pos_key ] = $all_positions[ $pos_key ];
             }
         }
 
@@ -323,10 +323,11 @@ if ( ! function_exists( 'sywat_sort_board_members_by_hierarchy' ) ) {
 
         // HOISTING: Map and pre-calculate weights in O(N) time to prevent O(N log N) database queries
         $mapped_members = array();
-
         foreach ( $board_members as $item ) {
             $id  = is_object( $item ) ? ( isset( $item->ID ) ? $item->ID : 0 ) : ( isset( $item['ID'] ) ? $item['ID'] : 0 );
-            $pos = is_object( $item ) && isset( $item->positions ) ? (array) $item->positions : ( is_array( $item ) && isset( $item['positions'] ) ? (array) $item['positions'] : array() );
+            $pos = is_object( $item ) && isset( $item->positions )
+                ? (array) $item->positions
+                : ( is_array( $item ) && isset( $item['positions'] ) ? (array) $item['positions'] : array() );
 
             // Single pass database query resolution
             if ( $id > 0 ) {
@@ -351,8 +352,8 @@ if ( ! function_exists( 'sywat_sort_board_members_by_hierarchy' ) ) {
                 $p_clean = strtolower( trim( (string) $p ) );
 
                 // Evaluate Executive Officers (Weights 1 - 7)
-                if ( isset( $base_weights[$p_clean] ) && $base_weights[$p_clean] < $min_weight ) {
-                    $min_weight = $base_weights[$p_clean];
+                if ( isset( $base_weights[ $p_clean ] ) && $base_weights[ $p_clean ] < $min_weight ) {
+                    $min_weight = $base_weights[ $p_clean ];
                     continue;
                 }
 
@@ -371,12 +372,14 @@ if ( ! function_exists( 'sywat_sort_board_members_by_hierarchy' ) ) {
                 }
             }
 
-            $name = is_object( $item ) ? ( isset( $item->display_name ) ? $item->display_name : '' ) : ( isset( $item['display_name'] ) ? $item['display_name'] : '' );
+            $name = is_object( $item )
+                ? ( isset( $item->display_name ) ? $item->display_name : '' )
+                : ( isset( $item['display_name'] ) ? $item['display_name'] : '' );
 
             $mapped_members[] = array(
                 'original' => $item,
                 'weight'   => $min_weight,
-                'name'     => $name
+                'name'     => $name,
             );
         }
 
@@ -445,9 +448,15 @@ if ( ! function_exists( 'sywat_get_member_nfaa_status' ) ) {
 
             // STRICT EXPLICIT SHOOTING ROLES ONLY - DO NOT CALL sywat_get_custom_roles_slugs()
             $qualifying_roles = array(
-                'tfaa_member', 'tfaa_president', 'tfaa_vice_president', 'tfaa_treasurer', 
-                'tfaa_secretary', 'tfaa_tournament_director', 'tfaa_social_media_director', 
-                'tfaa_webmaster', 'tfaa_field_governor'
+                'tfaa_member',
+                'tfaa_president',
+                'tfaa_vice_president',
+                'tfaa_treasurer',
+                'tfaa_secretary',
+                'tfaa_tournament_director',
+                'tfaa_social_media_director',
+                'tfaa_webmaster',
+                'tfaa_field_governor',
             );
 
             // Step 1: Evaluate roles FIRST
@@ -494,6 +503,7 @@ if ( ! function_exists( 'sywat_get_member_nfaa_status' ) ) {
             if ( empty( $expiration ) && empty( $nfaa_id ) ) {
                 $legacy_flag = get_user_meta( $user_id, 'sywat_is_nfaa_member', true );
                 $is_active   = ( $legacy_flag === 'yes' );
+
                 return array(
                     'status'               => $is_active ? 'Active' : 'Expired',
                     'expiration'           => '—',
@@ -598,13 +608,13 @@ if ( ! function_exists( 'sywat_get_linked_household_members' ) ) {
         // Standardize fallback defaults for dependent records
         foreach ( $dependents as $idx => $d ) {
             if ( empty( $d['system_id'] ) ) {
-                $dependents[$idx]['system_id'] = strval( $idx );
+                $dependents[ $idx ]['system_id'] = strval( $idx );
             }
             if ( ! isset( $d['gender'] ) || empty( $d['gender'] ) ) {
-                $dependents[$idx]['gender'] = 'unassigned';
+                $dependents[ $idx ]['gender'] = 'unassigned';
             }
             if ( ! isset( $d['is_pro'] ) || empty( $d['is_pro'] ) ) {
-                $dependents[$idx]['is_pro'] = 'no';
+                $dependents[ $idx ]['is_pro'] = 'no';
             }
         }
 
@@ -652,7 +662,6 @@ if ( ! function_exists( 'sywat_add_household_dependent' ) ) {
     function sywat_add_household_dependent( $primary_user_id, $dep_data ) {
         $primary_user_id = intval( $primary_user_id );
         $primary_user    = get_userdata( $primary_user_id );
-
         if ( ! $primary_user ) {
             return new WP_Error( 'invalid_primary', 'Primary Account Holder not found.' );
         }
@@ -717,7 +726,6 @@ if ( ! function_exists( 'sywat_update_household_dependent' ) ) {
     function sywat_update_household_dependent( $primary_user_id, $system_id, $dep_data ) {
         $primary_user_id = intval( $primary_user_id );
         $dependents      = get_user_meta( $primary_user_id, 'sywat_household_dependents', true );
-
         if ( ! is_array( $dependents ) ) {
             return new WP_Error( 'not_found', 'No household dependents registered.' );
         }
@@ -734,29 +742,28 @@ if ( ! function_exists( 'sywat_update_household_dependent' ) ) {
             return new WP_Error( 'dependent_not_found', 'Dependent sub-profile not found.' );
         }
 
-        $current = $dependents[$found_index];
-
+        $current    = $dependents[ $found_index ];
         $first_name = isset( $dep_data['first_name'] ) ? ucfirst( strtolower( sanitize_text_field( $dep_data['first_name'] ) ) ) : $current['first_name'];
         $last_name  = isset( $dep_data['last_name'] ) ? ucfirst( strtolower( sanitize_text_field( $dep_data['last_name'] ) ) ) : $current['last_name'];
         $gender     = isset( $dep_data['gender'] ) ? strtolower( sanitize_text_field( $dep_data['gender'] ) ) : ( isset( $current['gender'] ) ? $current['gender'] : 'unassigned' );
         $is_pro     = isset( $dep_data['is_pro'] ) ? ( $dep_data['is_pro'] === 'yes' ? 'yes' : 'no' ) : ( isset( $current['is_pro'] ) ? $current['is_pro'] : 'no' );
 
-        $dependents[$found_index]['first_name']      = $first_name;
-        $dependents[$found_index]['last_name']       = $last_name;
-        $dependents[$found_index]['display_name']    = $first_name . ' ' . $last_name;
-        $dependents[$found_index]['email']           = isset( $dep_data['email'] ) ? sanitize_email( $dep_data['email'] ) : $current['email'];
-        $dependents[$found_index]['phone']           = isset( $dep_data['phone'] ) ? sanitize_text_field( $dep_data['phone'] ) : $current['phone'];
-        $dependents[$found_index]['gender']          = in_array( $gender, array( 'male', 'female', 'unassigned' ), true ) ? $gender : 'unassigned';
-        $dependents[$found_index]['is_pro']          = $is_pro;
-        $dependents[$found_index]['dob']             = isset( $dep_data['dob'] ) ? sanitize_text_field( $dep_data['dob'] ) : $current['dob'];
-        $dependents[$found_index]['accommodations']  = isset( $dep_data['accommodations'] ) ? sanitize_text_field( $dep_data['accommodations'] ) : ( isset( $current['accommodations'] ) ? $current['accommodations'] : 'none' );
-        $dependents[$found_index]['nfaa_number']     = isset( $dep_data['nfaa_number'] ) ? sanitize_text_field( $dep_data['nfaa_number'] ) : $current['nfaa_number'];
-        $dependents[$found_index]['nfaa_expiration'] = isset( $dep_data['nfaa_expiration'] ) ? sanitize_text_field( $dep_data['nfaa_expiration'] ) : $current['nfaa_expiration'];
-        $dependents[$found_index]['address_1']       = isset( $dep_data['address_1'] ) ? sanitize_text_field( $dep_data['address_1'] ) : $current['address_1'];
-        $dependents[$found_index]['address_2']       = isset( $dep_data['address_2'] ) ? sanitize_text_field( $dep_data['address_2'] ) : $current['address_2'];
-        $dependents[$found_index]['city']            = isset( $dep_data['city'] ) ? sanitize_text_field( $dep_data['city'] ) : $current['city'];
-        $dependents[$found_index]['state']           = isset( $dep_data['state'] ) ? sanitize_text_field( $dep_data['state'] ) : $current['state'];
-        $dependents[$found_index]['zip']             = isset( $dep_data['zip'] ) ? sanitize_text_field( $dep_data['zip'] ) : $current['zip'];
+        $dependents[ $found_index ]['first_name']      = $first_name;
+        $dependents[ $found_index ]['last_name']       = $last_name;
+        $dependents[ $found_index ]['display_name']    = $first_name . ' ' . $last_name;
+        $dependents[ $found_index ]['email']           = isset( $dep_data['email'] ) ? sanitize_email( $dep_data['email'] ) : $current['email'];
+        $dependents[ $found_index ]['phone']           = isset( $dep_data['phone'] ) ? sanitize_text_field( $dep_data['phone'] ) : $current['phone'];
+        $dependents[ $found_index ]['gender']          = in_array( $gender, array( 'male', 'female', 'unassigned' ), true ) ? $gender : 'unassigned';
+        $dependents[ $found_index ]['is_pro']          = $is_pro;
+        $dependents[ $found_index ]['dob']             = isset( $dep_data['dob'] ) ? sanitize_text_field( $dep_data['dob'] ) : $current['dob'];
+        $dependents[ $found_index ]['accommodations']  = isset( $dep_data['accommodations'] ) ? sanitize_text_field( $dep_data['accommodations'] ) : ( isset( $current['accommodations'] ) ? $current['accommodations'] : 'none' );
+        $dependents[ $found_index ]['nfaa_number']     = isset( $dep_data['nfaa_number'] ) ? sanitize_text_field( $dep_data['nfaa_number'] ) : $current['nfaa_number'];
+        $dependents[ $found_index ]['nfaa_expiration'] = isset( $dep_data['nfaa_expiration'] ) ? sanitize_text_field( $dep_data['nfaa_expiration'] ) : $current['nfaa_expiration'];
+        $dependents[ $found_index ]['address_1']       = isset( $dep_data['address_1'] ) ? sanitize_text_field( $dep_data['address_1'] ) : $current['address_1'];
+        $dependents[ $found_index ]['address_2']       = isset( $dep_data['address_2'] ) ? sanitize_text_field( $dep_data['address_2'] ) : $current['address_2'];
+        $dependents[ $found_index ]['city']            = isset( $dep_data['city'] ) ? sanitize_text_field( $dep_data['city'] ) : $current['city'];
+        $dependents[ $found_index ]['state']           = isset( $dep_data['state'] ) ? sanitize_text_field( $dep_data['state'] ) : $current['state'];
+        $dependents[ $found_index ]['zip']             = isset( $dep_data['zip'] ) ? sanitize_text_field( $dep_data['zip'] ) : $current['zip'];
 
         update_user_meta( $primary_user_id, 'sywat_household_dependents', $dependents );
         return true;
@@ -774,7 +781,6 @@ if ( ! function_exists( 'sywat_delete_household_dependent' ) ) {
     function sywat_delete_household_dependent( $primary_user_id, $system_id ) {
         $primary_user_id = intval( $primary_user_id );
         $dependents      = get_user_meta( $primary_user_id, 'sywat_household_dependents', true );
-
         if ( ! is_array( $dependents ) ) {
             return new WP_Error( 'not_found', 'No household dependents found.' );
         }
@@ -833,7 +839,6 @@ if ( ! function_exists( 'sywat_get_user_address' ) ) {
 if ( ! function_exists( 'sywat_promote_dependent_to_primary' ) ) {
     function sywat_promote_dependent_to_primary( $primary_user_id, $system_id, $new_email, $new_password ) {
         $dep = sywat_get_household_dependent_by_system_id( $primary_user_id, $system_id );
-
         if ( ! $dep ) {
             return new WP_Error( 'invalid_dependent', 'Dependent sub-profile not found.' );
         }
@@ -890,12 +895,11 @@ if ( ! function_exists( 'sywat_promote_dependent_to_primary' ) ) {
         update_user_meta( $new_user_id, 'sywat_phone', $dep['phone'] );
         update_user_meta( $new_user_id, 'sywat_address_1', $dep['address_1'] );
         update_user_meta( $new_user_id, 'sywat_address_2', $dep['address_2'] );
-        update_user_id ? update_user_meta( $new_user_id, 'sywat_city', $dep['city'] ) : null;
+        update_user_meta( $new_user_id, 'sywat_city', $dep['city'] );
         update_user_meta( $new_user_id, 'sywat_state', $dep['state'] );
         update_user_meta( $new_user_id, 'sywat_zip', $dep['zip'] );
 
         sywat_delete_household_dependent( $primary_user_id, $system_id );
-
         return $new_user_id;
     }
 }
@@ -912,6 +916,7 @@ if ( ! function_exists( 'sywat_promote_dependent_to_primary' ) ) {
 if ( ! function_exists( 'sywat_resolve_archer_intake_profile' ) ) {
     function sywat_resolve_archer_intake_profile( $archer_name, $tournament_date = '', $contact_hints = array() ) {
         $clean_name = trim( preg_replace( '/[[:space:]]+/', ' ', (string) $archer_name ) );
+
         return array(
             'canonical_name' => $clean_name,
             'was_normalized' => false,
