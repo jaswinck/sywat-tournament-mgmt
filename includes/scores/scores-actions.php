@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Action Handlers
  * Path: includes/scores/scores-actions.php
- * Description: Isolated per-archer JSON AJAX autosave endpoints (admin-ajax.php primary + template_redirect fallback) serialized with per-tournament MySQL advisory locks and explicit object-cache invalidation to eliminate multi-scorekeeper and rapid-tabbing overwrites, Roles Manager capability-gated line lock toggles (sywat_can_lock_lines) for the Line Score Tracker, and inline validation feedback when CSV export (sywat_can_export_scores) is requested with no locked lines.
- * Compliance: Pure action layer — zero output at include time, atomic per-tournament advisory locking + object cache invalidation on option read-modify-write, omitted closing PHP tag.
+ * Description: Isolated per-archer JSON AJAX autosave endpoints (admin-ajax.php primary + template_redirect fallback) routed through the {$wpdb->prefix}sywat_registrations InnoDB store with shared per-tournament locking, version-based optimistic locking (HTTP 409 stale-write rejection), and zero sywat_scores_{slug} or sywat_registrations_{slug} blob re-serialization. Also handles Roles Manager capability-gated line lock toggles (sywat_can_lock_lines) with atomic option updates and zero cross-shop global state writes, plus inline validation feedback when CSV export (sywat_can_export_scores) is requested with no locked lines.
+ * Compliance: Pure action layer — zero output at include time, zero raw $wpdb queries, zero full-blob re-serialization, zero cross-shop global option writes, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 11.5.0
+ * Version: 12.0.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -14,9 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Handles real-time single-score (and incomplete round "INC") AJAX auto-save request from client.
- * Uses a per-tournament MySQL advisory lock and explicit WordPress object cache invalidation
- * before reading and updating options so concurrent scorekeepers or rapid field transitions
- * never overwrite another archer's saved score.
+ * Acquires the shared per-tournament lock (sywat_reg_store_acquire_lock), verifies line lock status,
+ * persists atomically via sywat_reg_store_upsert_record() with optional expected_version stale-write
+ * protection, and returns pure JSON including updated version and UTC updated_at tokens.
  *
  * @return void
  */
@@ -38,10 +38,13 @@ if ( ! function_exists( 'sywat_scores_handle_ajax_autosave' ) ) {
             wp_send_json_error( array( 'message' => 'Access denied' ), 403 );
         }
 
-        $clean_id   = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
-        $score_str  = isset( $_POST['score'] ) ? trim( wp_unslash( $_POST['score'] ) ) : '';
-        $x_str      = isset( $_POST['x_count'] ) ? trim( wp_unslash( $_POST['x_count'] ) ) : '';
-        $tourn_name = isset( $_POST['selected_tournament'] ) ? sanitize_text_field( wp_unslash( $_POST['selected_tournament'] ) ) : '';
+        $clean_id         = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+        $score_str        = isset( $_POST['score'] ) ? trim( wp_unslash( $_POST['score'] ) ) : '';
+        $x_str            = isset( $_POST['x_count'] ) ? trim( wp_unslash( $_POST['x_count'] ) ) : '';
+        $tourn_name       = isset( $_POST['selected_tournament'] ) ? sanitize_text_field( wp_unslash( $_POST['selected_tournament'] ) ) : '';
+        $expected_version = ( isset( $_POST['expected_version'] ) && $_POST['expected_version'] !== '' )
+            ? intval( $_POST['expected_version'] )
+            : null;
 
         if ( '' === $clean_id || '' === $tourn_name ) {
             wp_send_json_error( array( 'message' => 'Missing archer or tournament identifier' ), 400 );
@@ -55,29 +58,38 @@ if ( ! function_exists( 'sywat_scores_handle_ajax_autosave' ) ) {
             wp_send_json_error( array( 'message' => 'X count out of range (0-60)' ), 400 );
         }
 
-        global $wpdb;
         $active_t_slug = sanitize_title( $tourn_name );
         $opt_key       = 'sywat_t_' . $active_t_slug . '_' . $clean_id;
-        $scores_key    = 'sywat_scores_' . $active_t_slug;
         $locks_key     = 'sywat_locks_' . $active_t_slug;
-        $master_key    = 'sywat_registrations_' . $active_t_slug;
-        $lock_name     = 'sywat_score_lock_' . substr( md5( $active_t_slug ), 0, 24 );
+        $lock_acquired = false;
 
-        $lock_acquired = $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK( %s, 5 )', $lock_name ) );
-        if ( null !== $lock_acquired && '1' !== (string) $lock_acquired ) {
-            wp_send_json_error( array( 'message' => 'Server busy saving another score, please retry' ), 409 );
+        if ( function_exists( 'sywat_reg_store_acquire_lock' ) ) {
+            $lock_acquired = sywat_reg_store_acquire_lock( $active_t_slug, 5 );
+            if ( ! $lock_acquired ) {
+                wp_send_json_error(
+                    array(
+                        'code'    => 'lock_timeout',
+                        'message' => 'Another staff member is saving right now — please retry.',
+                    ),
+                    409
+                );
+            }
         }
 
         try {
-            wp_cache_delete( $opt_key, 'options' );
             wp_cache_delete( $locks_key, 'options' );
-            wp_cache_delete( $scores_key, 'options' );
-            wp_cache_delete( $master_key, 'options' );
-
-            $reg          = get_option( $opt_key );
             $locked_lines = get_option( $locks_key, array() );
             if ( ! is_array( $locked_lines ) ) {
                 $locked_lines = array();
+            }
+
+            $reg = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $tourn_name, $clean_id )
+                : null;
+
+            if ( ! is_array( $reg ) ) {
+                wp_cache_delete( $opt_key, 'options' );
+                $reg = get_option( $opt_key );
             }
 
             if ( ! $reg || ! is_array( $reg ) ) {
@@ -99,35 +111,54 @@ if ( ! function_exists( 'sywat_scores_handle_ajax_autosave' ) ) {
                 $reg['is_inc'] = ! empty( $reg['is_inc'] ) ? 1 : 0;
             }
 
-            update_option( $opt_key, $reg, false );
-
-            $scores_map = get_option( $scores_key, array() );
-            if ( ! is_array( $scores_map ) ) {
-                $scores_map = array();
+            if ( empty( $reg['tournament'] ) ) {
+                $reg['tournament'] = $tourn_name;
             }
-            $scores_map[ $clean_id ] = array(
-                'score'    => $reg['score'],
-                'xs'       => $reg['x_count'],
-                'is_inc'   => $reg['is_inc'],
-                'saved_at' => current_time( 'mysql' ),
-            );
-            update_option( $scores_key, $scores_map, false );
 
-            $master_regs = get_option( $master_key, array() );
-            if ( is_array( $master_regs ) && isset( $master_regs[ $clean_id ] ) ) {
-                $master_regs[ $clean_id ] = $reg;
-                update_option( $master_key, $master_regs, false );
+            $saved_version = isset( $reg['version'] ) ? max( 1, intval( $reg['version'] ) ) : 1;
+            $updated_at    = gmdate( 'Y-m-d H:i:s' );
+
+            if ( function_exists( 'sywat_reg_store_upsert_record' ) ) {
+                $upsert_args = array();
+                if ( null !== $expected_version && $expected_version > 0 ) {
+                    $upsert_args['expected_version'] = $expected_version;
+                }
+
+                $save_res = sywat_reg_store_upsert_record( $reg, $upsert_args );
+                if ( empty( $save_res['success'] ) ) {
+                    $err_code = isset( $save_res['code'] ) ? (string) $save_res['code'] : 'save_failed';
+                    $is_stale = ( 'stale_write' === $err_code );
+                    $err_data = array(
+                        'code'    => $err_code,
+                        'message' => ! empty( $save_res['message'] ) ? (string) $save_res['message'] : 'Unable to save score.',
+                    );
+                    if ( isset( $save_res['current_version'] ) ) {
+                        $err_data['current_version'] = intval( $save_res['current_version'] );
+                    }
+                    wp_send_json_error( $err_data, $is_stale ? 409 : 500 );
+                }
+
+                $saved_version = isset( $save_res['version'] ) ? intval( $save_res['version'] ) : $saved_version;
+                $updated_at    = ! empty( $save_res['updated_at'] ) ? (string) $save_res['updated_at'] : $updated_at;
+            } else {
+                // Safe fallback only if reg-store sub-module is unavailable (autoload = false)
+                update_option( $opt_key, $reg, false );
+                wp_cache_delete( $opt_key, 'options' );
             }
 
             $response_payload = array(
-                'reg_id'  => $clean_id,
-                'score'   => $reg['score'],
-                'x_count' => $reg['x_count'],
-                'is_inc'  => $reg['is_inc'],
-                'message' => 'Saved',
+                'reg_id'     => $clean_id,
+                'score'      => $reg['score'],
+                'x_count'    => $reg['x_count'],
+                'is_inc'     => $reg['is_inc'],
+                'version'    => $saved_version,
+                'updated_at' => $updated_at,
+                'message'    => 'Saved',
             );
         } finally {
-            $wpdb->query( $wpdb->prepare( 'DO RELEASE_LOCK( %s )', $lock_name ) );
+            if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                sywat_reg_store_release_lock( $active_t_slug );
+            }
         }
 
         wp_send_json_success( $response_payload );
@@ -167,7 +198,7 @@ if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
                 if ( ! $can_export ) {
                     $notice = '<div class="sywat-alert sywat-alert-danger">Access denied. Score CSV export permission is required.</div>';
                 } elseif ( empty( $locked_lines ) ) {
-                    $notice = '<div class="sywat-alert sywat-alert-danger">⚠️ At least one shooting line must be locked before exporting CSV.</div>';
+                    $notice = '<div class="sywat-alert sywat-alert-danger">At least one shooting line must be locked before exporting CSV.</div>';
                 }
             }
 
@@ -190,10 +221,9 @@ if ( ! function_exists( 'sywat_scores_handle_batch_actions' ) ) {
                         $notice = '<div class="sywat-alert sywat-alert-success">Line locked. Scores on this line are frozen and cannot be edited until unlocked.</div>';
                     }
 
-                    delete_option( 'sywat_locks_' . $active_t_slug );
-                    add_option( 'sywat_locks_' . $active_t_slug, $locked_lines, '', 'no' );
-                    wp_cache_delete( 'sywat_locks_' . $active_t_slug, 'options' );
-                    update_option( 'sywat_current_tournament', $selected_tournament, false );
+                    $locks_key = 'sywat_locks_' . $active_t_slug;
+                    update_option( $locks_key, $locked_lines, false );
+                    wp_cache_delete( $locks_key, 'options' );
                     $current_view_locked = ! empty( $locked_lines[ $selected_line_idx ] );
                 }
             }
