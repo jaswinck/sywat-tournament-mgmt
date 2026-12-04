@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine CSV Export Processor
  * Path: includes/scores/scores-export.php
- * Description: Generates and streams standard CSV score reports for locked lines, gated by sywat_can_export_scores() via the Roles Manager, formatting archer names as "LastName, FirstName" via the shared identity formatter (preserving generational suffixes), resolving scores, X counts, incomplete round flags ("is_inc" -> "Incomplete (Y)"), and TFAA division/style export codes from database configuration, tagging guest/duplicate scores, and returning cleanly when no lines are locked so the page renders an inline error notice.
- * Compliance: Pure export processor — zero output at include time, template_redirect hook before theme headers, omitted closing PHP tag.
+ * Description: Generates and streams standard CSV score reports for locked lines, gated by sywat_can_export_scores() via the Roles Manager, querying active tournament registrations directly from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (sywat_reg_store_get_tournament_records), formatting archer names as "LastName, FirstName" via the shared identity formatter (preserving generational suffixes), resolving scores, X counts, incomplete round flags ("is_inc" -> "Incomplete (Y)"), and TFAA division/style export codes from database configuration, tagging guest/duplicate scores, and returning cleanly when no lines are locked so the page renders an inline error notice.
+ * Compliance: Pure export processor — zero output at include time, indexed InnoDB reads, zero DB/option calls inside loops, template_redirect hook before theme headers, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.0
+ * Version: 7.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -57,26 +57,44 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                 return;
             }
 
-            // Fetch master score map for high-speed resolution
-            wp_cache_delete( 'sywat_scores_' . $active_t_slug, 'options' );
-            $scores_map = get_option( 'sywat_scores_' . $active_t_slug, array() );
-            if ( ! is_array( $scores_map ) ) {
-                $scores_map = array();
+            // Fetch active tournament registrations from indexed InnoDB store (with legacy fallback)
+            $all_tourn_regs = array();
+            $scores_map     = array();
+
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                $all_tourn_regs = sywat_reg_store_get_tournament_records(
+                    $selected_tournament,
+                    array(
+                        'exclude_historical' => true,
+                    )
+                );
+            } else {
+                wp_cache_delete( 'sywat_scores_' . $active_t_slug, 'options' );
+                $legacy_scores = get_option( 'sywat_scores_' . $active_t_slug, array() );
+                if ( is_array( $legacy_scores ) ) {
+                    $scores_map = $legacy_scores;
+                }
+
+                $results = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                        $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
+                    )
+                );
+                if ( is_array( $results ) ) {
+                    foreach ( $results as $row ) {
+                        $reg_data = maybe_unserialize( $row->option_value );
+                        if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
+                            $all_tourn_regs[] = $reg_data;
+                        }
+                    }
+                }
             }
 
-            // Fetch ALL checked-in archers for the active tournament across locked lines
-            $results = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                    $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
-                )
-            );
-
             $export_regs = array();
-            foreach ( $results as $row ) {
-                $reg_data = maybe_unserialize( $row->option_value );
+            foreach ( $all_tourn_regs as $reg_data ) {
                 if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
-                    $match_tourn   = isset( $reg_data['tournament'] ) && $reg_data['tournament'] === $selected_tournament;
+                    $match_tourn   = isset( $reg_data['tournament'] ) && strcasecmp( trim( (string) $reg_data['tournament'] ), trim( (string) $selected_tournament ) ) === 0;
                     $is_checked_in = ! empty( $reg_data['checked_in'] );
                     $line_idx      = isset( $reg_data['line_index'] ) ? (string) $reg_data['line_index'] : '';
                     $is_locked     = ! empty( $locked_lines[ $line_idx ] );
@@ -93,10 +111,10 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
 
             $processed_items = array();
             foreach ( $export_regs as $reg ) {
-                $reg_id = isset( $reg['id'] ) ? $reg['id'] : '';
+                $reg_id = isset( $reg['id'] ) ? (string) $reg['id'] : '';
 
                 // 1. Archer Name (Lastname, Firstname — preserving generational suffixes via shared formatter)
-                $full_name = trim( isset( $reg['name'] ) ? $reg['name'] : '' );
+                $full_name = trim( isset( $reg['name'] ) ? (string) $reg['name'] : '' );
                 if ( $has_lf_formatter ) {
                     $formatted_name = sywat_format_name_last_first( $full_name );
                 } else {
@@ -110,9 +128,9 @@ if ( ! function_exists( 'sywat_process_csv_export' ) ) {
                     }
                 }
 
-                // 2. Score, 3. Xs & Incomplete Flag (Prefer master scores map first)
+                // 2. Score, 3. Xs & Incomplete Flag (Prefer hydrated InnoDB row or legacy scores map)
                 $score_val   = isset( $scores_map[ $reg_id ]['score'] ) ? intval( $scores_map[ $reg_id ]['score'] ) : ( isset( $reg['score'] ) ? intval( $reg['score'] ) : 0 );
-                $x_count_val = isset( $scores_map[ $reg_id ]['xs'] )    ? intval( $scores_map[ $reg_id ]['xs'] )    : ( isset( $reg['x_count'] ) ? intval( $reg['x_count'] ) : 0 );
+                $x_count_val = isset( $scores_map[ $reg_id ]['xs'] ) ? intval( $scores_map[ $reg_id ]['xs'] ) : ( isset( $reg['x_count'] ) ? intval( $reg['x_count'] ) : 0 );
                 $is_inc_flag = isset( $scores_map[ $reg_id ]['is_inc'] ) ? ! empty( $scores_map[ $reg_id ]['is_inc'] ) : ! empty( $reg['is_inc'] );
 
                 // 4. Database-Driven Division & Shooting Style Export Code Mapping
