@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Historical TFAA Results Data Access & Atomic Batch Persistence
  * Path: includes/history/history-data.php
- * Description: Pure data access and remote HTTP fetching layer for historical TFAA season/tournament migration. Validates TFAA HTTPS hosts via wp_parse_url(), supports single and concurrent multi-URL fetching via WpOrg\Requests\Requests::request_multiple(), persists permanent discovered season manifests (sywat_history_discovered_seasons) sorted strictly by start_date descending and per-season tournament manifests (sywat_history_discovered_events) in wp_options (autoload = 'no') hydrated with live import status and scorecard counts, seeds sywat_seasons_list via sywat_get_seasons() so active/default seasons are never overwritten, and executes atomic MySQL transactions with chunked multi-row SQL upserts (autoload = 'no').
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, O(1) hashtable lookups, explicit MySQL transactions, chunked batch SQL writes, object cache invalidation, omitted closing PHP tag.
+ * Description: Pure data access and remote HTTP fetching layer for historical TFAA season/tournament migration. Validates TFAA HTTPS hosts via wp_parse_url(), supports single and concurrent multi-URL fetching via WpOrg\Requests\Requests::request_multiple(), persists permanent discovered season manifests (sywat_history_discovered_seasons) sorted strictly by start_date descending and per-season tournament manifests (sywat_history_discovered_events) in wp_options (autoload = 'no') hydrated with live import status and scorecard counts from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback), seeds sywat_seasons_list via sywat_get_seasons() so active/default seasons are never overwritten, and executes atomic batch score persistence and purges inside nested-safe InnoDB transactions (with legacy wp_options fallback, autoload = 'no').
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, indexed InnoDB store reads/writes, O(1) hashtable lookups, explicit transactions, object cache invalidation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -454,7 +454,8 @@ if ( ! function_exists( 'sywat_history_save_discovered_events' ) ) {
 
 /**
  * Retrieve permanently stored discovered tournaments (either for a single season slug or all seasons),
- * hydrated in real time with already_imported status and imported archer scorecard counts.
+ * hydrated in real time with already_imported status and imported archer scorecard counts
+ * from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback).
  *
  * @param string $season_slug Optional season slug. When empty, returns map of season_slug => events[].
  * @return array              Hydrated event list (if $season_slug supplied) or map of all seasons' events.
@@ -471,16 +472,35 @@ if ( ! function_exists( 'sywat_history_get_discovered_events' ) ) {
             $existing_tournaments = array();
         }
 
+        $clean_slug           = sanitize_title( (string) $season_slug );
         $imported_by_title    = array();
         $imported_by_event_id = array();
+        $has_store_reader     = function_exists( 'sywat_reg_store_get_tournament_records' );
 
         foreach ( $existing_tournaments as $t_name => $t_data ) {
             if ( ! is_array( $t_data ) ) {
                 continue;
             }
-            $t_slug  = sanitize_title( $t_name );
-            $scores  = get_option( 'sywat_scores_' . $t_slug, array() );
-            $a_count = is_array( $scores ) ? count( $scores ) : 0;
+
+            if ( $clean_slug !== '' ) {
+                $t_season = ! empty( $t_data['season_slug'] )
+                    ? sanitize_title( (string) $t_data['season_slug'] )
+                    : ( ! empty( $t_data['season'] ) ? sanitize_title( (string) $t_data['season'] ) : '' );
+                if ( $t_season !== $clean_slug ) {
+                    continue;
+                }
+            }
+
+            $a_count = 0;
+            if ( $has_store_reader ) {
+                $t_recs  = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
+                $a_count = is_array( $t_recs ) ? count( $t_recs ) : 0;
+            } else {
+                $t_slug  = sanitize_title( $t_name );
+                $scores  = get_option( 'sywat_scores_' . $t_slug, array() );
+                $a_count = is_array( $scores ) ? count( $scores ) : 0;
+            }
+
             $t_ev_id = isset( $t_data['tfaa_event_id'] ) ? intval( $t_data['tfaa_event_id'] ) : 0;
 
             $info = array(
@@ -530,7 +550,6 @@ if ( ! function_exists( 'sywat_history_get_discovered_events' ) ) {
             return $list;
         };
 
-        $clean_slug = sanitize_title( (string) $season_slug );
         if ( $clean_slug !== '' ) {
             return isset( $all_saved[ $clean_slug ] ) ? $hydrate_bucket( $all_saved[ $clean_slug ] ) : array();
         }
@@ -596,8 +615,9 @@ if ( ! function_exists( 'sywat_history_upsert_season' ) ) {
 }
 
 /**
- * Atomically persist a historical tournament and all parsed score rows into wp_options
- * inside an explicit MySQL transaction with chunked multi-row SQL upserts (autoload = 'no').
+ * Atomically persist a historical tournament and all parsed score rows into the indexed
+ * {$wpdb->prefix}sywat_registrations InnoDB store inside a nested-safe transaction (with
+ * legacy wp_options fallback when the store helper is unavailable, autoload = 'no').
  *
  * @param array $event_item    Normalized tournament manifest item.
  * @param array $season_record Canonical season record.
@@ -662,95 +682,174 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
         update_option( 'sywat_tournaments_list', $tournaments, false );
         wp_cache_delete( 'sywat_tournaments_list', 'options' );
 
-        // 2. Preserve any non-historical local records if this tournament also had local entries
-        $existing_master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-        $merged_master_regs   = array();
-        if ( is_array( $existing_master_regs ) ) {
-            foreach ( $existing_master_regs as $k => $v ) {
-                if ( strpos( (string) $k, 'hist_' ) !== 0 ) {
-                    $merged_master_regs[ $k ] = $v;
-                }
+        // 2. Primary Persistence: Indexed {$wpdb->prefix}sywat_registrations InnoDB Store
+        if ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+            $tx_started = false;
+            if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                $tx_started = sywat_reg_store_begin_transaction();
+            } else {
+                $wpdb->query( 'START TRANSACTION' );
+                $tx_started = true;
             }
-        }
-        foreach ( $new_regs as $k => $v ) {
-            $merged_master_regs[ $k ] = $v;
-        }
 
-        $existing_scores_map = get_option( 'sywat_scores_' . $t_slug, array() );
-        $merged_scores_map   = array();
-        if ( is_array( $existing_scores_map ) ) {
-            foreach ( $existing_scores_map as $k => $v ) {
-                if ( strpos( (string) $k, 'hist_' ) !== 0 ) {
-                    $merged_scores_map[ $k ] = $v;
-                }
-            }
-        }
-        foreach ( $new_scores as $k => $v ) {
-            $merged_scores_map[ $k ] = $v;
-        }
-
-        // 3. Atomic MySQL Transaction for bulk wp_options writes (autoload = 'no')
-        $hist_prefix = 'sywat_t_' . $t_slug . '_hist_';
-        $wpdb->query( 'START TRANSACTION' );
-
-        $deleted = $wpdb->query(
-            $wpdb->prepare(
-                "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $wpdb->esc_like( $hist_prefix ) . '%'
-            )
-        );
-
-        if ( false === $deleted ) {
-            $wpdb->query( 'ROLLBACK' );
-            return array(
-                'success'      => false,
-                'archer_count' => 0,
-                'title'        => $t_name,
-                'error'        => 'Database error while clearing prior historical rows.',
-            );
-        }
-
-        if ( ! empty( $new_regs ) ) {
-            $chunks = array_chunk( $new_regs, 250, true );
-            foreach ( $chunks as $chunk ) {
-                $placeholders = array();
-                $values       = array();
-
-                foreach ( $chunk as $reg_id => $reg_payload ) {
-                    $placeholders[] = "(%s, %s, 'no')";
-                    $values[]       = 'sywat_t_' . $t_slug . '_' . $reg_id;
-                    $values[]       = maybe_serialize( $reg_payload );
+            try {
+                // Remove any prior historical rows for this tournament before batch-upserting fresh records
+                if ( function_exists( 'sywat_reg_store_get_tournament_records' ) && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+                    $existing_rows   = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
+                    $stale_hist_ids  = array();
+                    $hist_id_prefix  = 'hist_' . $event_id . '_';
+                    if ( is_array( $existing_rows ) ) {
+                        foreach ( $existing_rows as $ex_row ) {
+                            $ex_id = isset( $ex_row['id'] ) ? (string) $ex_row['id'] : '';
+                            if ( $ex_id !== '' && ( ! empty( $ex_row['historical_import'] ) || strpos( $ex_id, $hist_id_prefix ) === 0 ) ) {
+                                if ( ! isset( $new_regs[ $ex_id ] ) ) {
+                                    $stale_hist_ids[] = $ex_id;
+                                }
+                            }
+                        }
+                    }
+                    if ( ! empty( $stale_hist_ids ) ) {
+                        sywat_reg_store_delete_records_batch( $stale_hist_ids );
+                    }
                 }
 
-                $sql = "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES "
-                     . implode( ', ', $placeholders )
-                     . " ON DUPLICATE KEY UPDATE option_value = VALUES(option_value), autoload = 'no'";
-
-                $inserted = $wpdb->query( $wpdb->prepare( $sql, $values ) );
-                if ( false === $inserted ) {
-                    $wpdb->query( 'ROLLBACK' );
-                    return array(
-                        'success'      => false,
-                        'archer_count' => 0,
-                        'title'        => $t_name,
-                        'error'        => 'Database error while batch-inserting historical score rows.',
+                if ( ! empty( $new_regs ) ) {
+                    $upsert_res = sywat_reg_store_upsert_batch(
+                        $t_name,
+                        array_values( $new_regs ),
+                        array( 'tournaments_map' => $tournaments )
                     );
+                    if ( empty( $upsert_res['success'] ) ) {
+                        if ( $tx_started ) {
+                            if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                                sywat_reg_store_rollback_transaction();
+                            } else {
+                                $wpdb->query( 'ROLLBACK' );
+                            }
+                        }
+                        return array(
+                            'success'      => false,
+                            'archer_count' => 0,
+                            'title'        => $t_name,
+                            'error'        => ! empty( $upsert_res['message'] ) ? (string) $upsert_res['message'] : 'Database error while batch-inserting historical score rows.',
+                        );
+                    }
+                }
+
+                if ( $tx_started ) {
+                    if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                        sywat_reg_store_commit_transaction();
+                    } else {
+                        $wpdb->query( 'COMMIT' );
+                    }
+                }
+            } catch ( \Throwable $e ) {
+                if ( $tx_started ) {
+                    if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                        sywat_reg_store_rollback_transaction();
+                    } else {
+                        $wpdb->query( 'ROLLBACK' );
+                    }
+                }
+                return array(
+                    'success'      => false,
+                    'archer_count' => 0,
+                    'title'        => $t_name,
+                    'error'        => 'Database error while saving historical score rows: ' . $e->getMessage(),
+                );
+            }
+
+            update_option( 'sywat_locks_' . $t_slug, array( '0' => 1 ), false );
+            wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
+        } else {
+            // Legacy wp_options fallback when reg-store sub-module is unavailable
+            $existing_master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
+            $merged_master_regs   = array();
+            if ( is_array( $existing_master_regs ) ) {
+                foreach ( $existing_master_regs as $k => $v ) {
+                    if ( strpos( (string) $k, 'hist_' ) !== 0 ) {
+                        $merged_master_regs[ $k ] = $v;
+                    }
                 }
             }
+            foreach ( $new_regs as $k => $v ) {
+                $merged_master_regs[ $k ] = $v;
+            }
+
+            $existing_scores_map = get_option( 'sywat_scores_' . $t_slug, array() );
+            $merged_scores_map   = array();
+            if ( is_array( $existing_scores_map ) ) {
+                foreach ( $existing_scores_map as $k => $v ) {
+                    if ( strpos( (string) $k, 'hist_' ) !== 0 ) {
+                        $merged_scores_map[ $k ] = $v;
+                    }
+                }
+            }
+            foreach ( $new_scores as $k => $v ) {
+                $merged_scores_map[ $k ] = $v;
+            }
+
+            $hist_prefix = 'sywat_t_' . $t_slug . '_hist_';
+            $wpdb->query( 'START TRANSACTION' );
+
+            $deleted = $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $wpdb->esc_like( $hist_prefix ) . '%'
+                )
+            );
+
+            if ( false === $deleted ) {
+                $wpdb->query( 'ROLLBACK' );
+                return array(
+                    'success'      => false,
+                    'archer_count' => 0,
+                    'title'        => $t_name,
+                    'error'        => 'Database error while clearing prior historical rows.',
+                );
+            }
+
+            if ( ! empty( $new_regs ) ) {
+                $chunks = array_chunk( $new_regs, 250, true );
+                foreach ( $chunks as $chunk ) {
+                    $placeholders = array();
+                    $values       = array();
+
+                    foreach ( $chunk as $reg_id => $reg_payload ) {
+                        $placeholders[] = "(%s, %s, 'no')";
+                        $values[]       = 'sywat_t_' . $t_slug . '_' . $reg_id;
+                        $values[]       = maybe_serialize( $reg_payload );
+                    }
+
+                    $sql = "INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES "
+                         . implode( ', ', $placeholders )
+                         . " ON DUPLICATE KEY UPDATE option_value = VALUES(option_value), autoload = 'no'";
+
+                    $inserted = $wpdb->query( $wpdb->prepare( $sql, $values ) );
+                    if ( false === $inserted ) {
+                        $wpdb->query( 'ROLLBACK' );
+                        return array(
+                            'success'      => false,
+                            'archer_count' => 0,
+                            'title'        => $t_name,
+                            'error'        => 'Database error while batch-inserting historical score rows.',
+                        );
+                    }
+                }
+            }
+
+            $wpdb->query( 'COMMIT' );
+
+            update_option( 'sywat_registrations_' . $t_slug, $merged_master_regs, false );
+            update_option( 'sywat_scores_' . $t_slug, $merged_scores_map, false );
+            update_option( 'sywat_locks_' . $t_slug, array( '0' => 1 ), false );
+
+            wp_cache_delete( 'sywat_registrations_' . $t_slug, 'options' );
+            wp_cache_delete( 'sywat_scores_' . $t_slug, 'options' );
+            wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
         }
 
-        $wpdb->query( 'COMMIT' );
-
-        // 4. Update consolidated caches and lock line 0 (autoload = 'no')
-        update_option( 'sywat_registrations_' . $t_slug, $merged_master_regs, false );
-        update_option( 'sywat_scores_' . $t_slug, $merged_scores_map, false );
-        update_option( 'sywat_locks_' . $t_slug, array( '0' => 1 ), false );
-
-        wp_cache_delete( 'sywat_registrations_' . $t_slug, 'options' );
-        wp_cache_delete( 'sywat_scores_' . $t_slug, 'options' );
-        wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
-
-        // 5. Ensure discovered events manifest reflects this tournament permanently (skip O(N^2) re-hydrate)
+        // Ensure discovered events manifest reflects this tournament permanently (skip O(N^2) re-hydrate)
         $season_slug_val = isset( $season_record['slug'] ) ? (string) $season_record['slug'] : '';
         if ( $season_slug_val !== '' ) {
             sywat_history_save_discovered_events(
@@ -783,7 +882,8 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
 
 /**
  * Purge all imported historical tournaments and score rows for a specific season slug
- * inside an explicit MySQL transaction while preserving permanent discovered manifests.
+ * from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (and legacy wp_options keys)
+ * inside an explicit transaction while preserving permanent discovered manifests.
  *
  * @param string $season_slug Target archived season slug.
  * @return array              Summary array with 'success', 'events_removed', 'rows_removed', and 'message'.
@@ -830,6 +930,31 @@ if ( ! function_exists( 'sywat_history_purge_season_data' ) ) {
         }
 
         $rows_removed = 0;
+
+        // 1. Purge historical rows from indexed {$wpdb->prefix}sywat_registrations InnoDB store
+        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+            $innodb_ids_to_delete = array();
+            foreach ( array_keys( $target_slugs ) as $t_name ) {
+                $t_rows = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
+                if ( is_array( $t_rows ) ) {
+                    foreach ( $t_rows as $row ) {
+                        if ( ! empty( $row['id'] ) ) {
+                            $innodb_ids_to_delete[] = (string) $row['id'];
+                        }
+                    }
+                }
+            }
+            if ( ! empty( $innodb_ids_to_delete ) ) {
+                $del_res = sywat_reg_store_delete_records_batch( $innodb_ids_to_delete );
+                if ( is_array( $del_res ) && isset( $del_res['deleted'] ) ) {
+                    $rows_removed += intval( $del_res['deleted'] );
+                } else {
+                    $rows_removed += count( $innodb_ids_to_delete );
+                }
+            }
+        }
+
+        // 2. Clean up any legacy wp_options historical rows and tournament caches
         $wpdb->query( 'START TRANSACTION' );
 
         foreach ( $target_slugs as $t_name => $t_slug ) {
@@ -839,7 +964,7 @@ if ( ! function_exists( 'sywat_history_purge_season_data' ) ) {
                     $wpdb->esc_like( 'sywat_t_' . $t_slug . '_hist_' ) . '%'
                 )
             );
-            if ( is_numeric( $deleted ) ) {
+            if ( is_numeric( $deleted ) && $rows_removed === 0 ) {
                 $rows_removed += intval( $deleted );
             }
 
