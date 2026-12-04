@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Views Renderer
  * Path: includes/registration/registration-views.php
- * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks and desk tabs, excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized without view-layer option queries, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
- * Compliance: Pure view/orchestration layer — zero output at include time, zero inline styles, zero inline JS event handlers (delegated data-sywat-action attributes), single-pass O(R) line stats computation, omitted closing PHP tag.
+ * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops) and desk tabs, excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized without view-layer option queries, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Compliance: Pure view/orchestration layer — zero output at include time, zero inline styles, zero inline JS event handlers (delegated data-sywat-action attributes), shop-scoped indexed InnoDB reads, single-pass O(R) line stats computation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.4.1
+ * Version: 7.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -178,7 +178,7 @@ if ( ! function_exists( 'sywat_registration_build_tournament_dropdown' ) ) {
                 $s_date = isset( $pool[ $k ]['start_date'] ) ? $pool[ $k ]['start_date'] : '';
                 if ( ! empty( $s_date ) && $s_date >= $today_ymd ) {
                     $any_upcoming[ $k ] = $s_date;
-                    $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                    $t_shop             = function_exists( 'sywat_get_tournament_shop_id' )
                         ? (string) sywat_get_tournament_shop_id( $pool[ $k ] )
                         : ( isset( $pool[ $k ]['shop_id'] ) ? (string) $pool[ $k ]['shop_id'] : '' );
                     if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
@@ -241,6 +241,7 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
 
         $can_manage_tournaments = function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments();
         $can_manage_seasons     = function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons();
+        $can_view_all_shops     = function_exists( 'sywat_can_view_all_shops' ) ? sywat_can_view_all_shops() : $can_manage_seasons;
         $can_access_desk        = function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk();
         $can_edit_scores        = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
 
@@ -269,7 +270,7 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
                 continue;
             }
             $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( $can_manage_seasons || $t_shop === $user_shop_id ) {
+            if ( $can_view_all_shops || $t_shop === $user_shop_id ) {
                 $scoped_tournaments[ $t_name ] = $t_data;
             }
         }
@@ -293,19 +294,29 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
 
         $active_t_slug = sanitize_title( $selected_tournament );
 
-        // High Concurrency Scoped Query: Fetch registrations for active tournament only
+        // Shop-scoped indexed InnoDB query for active tournament registrations (with legacy wp_options fallback)
         $registrations = array();
         if ( ! empty( $active_t_slug ) ) {
-            $results = $wpdb->get_results( $wpdb->prepare(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
-            ) );
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                $registrations = sywat_reg_store_get_tournament_records(
+                    $selected_tournament,
+                    array(
+                        'shop_id'            => ! $can_view_all_shops ? $user_shop_id : '',
+                        'exclude_historical' => true,
+                    )
+                );
+            } else {
+                $results = $wpdb->get_results( $wpdb->prepare(
+                    "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
+                ) );
 
-            if ( is_array( $results ) ) {
-                foreach ( $results as $row ) {
-                    $reg_data = maybe_unserialize( $row->option_value );
-                    if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
-                        $registrations[] = $reg_data;
+                if ( is_array( $results ) ) {
+                    foreach ( $results as $row ) {
+                        $reg_data = maybe_unserialize( $row->option_value );
+                        if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
+                            $registrations[] = $reg_data;
+                        }
                     }
                 }
             }
