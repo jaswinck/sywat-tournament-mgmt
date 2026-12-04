@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Atomic Tournament Registration & Live-Ops Data Store
  * Path: includes/common/sywat-registration-data.php
- * Description: Pure InnoDB data access and concurrency engine for tournament registrations, check-ins, waitlists, rosters, and live scores ({$wpdb->prefix}sywat_registrations). Provides tournament-scoped re-entrant MySQL locking, SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write protection), shop-scoped SQL queries, atomic shooting-line seat counting, sub-10ms delta sync queries (updated_at UTC), automatic one-time + lazy tournament backfill, and backward-compatible wp_options dual-sync (autoload = false).
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero output at file-include time, omitted closing PHP tag.
+ * Description: Pure InnoDB data access and concurrency engine for tournament registrations, check-ins, waitlists, rosters, and live scores ({$wpdb->prefix}sywat_registrations). Provides tournament-scoped re-entrant MySQL locking, nested-safe transaction helpers (SAVEPOINT-backed), SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write protection), shop-scoped SQL queries, atomic shooting-line seat counting, set-based batch upserts and soft-deletes, sub-10ms delta sync queries (updated_at UTC), automatic one-time + lazy tournament backfill, and backward-compatible wp_options dual-sync (autoload = false).
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero output at file-include time, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -161,7 +161,7 @@ if ( ! function_exists( 'sywat_reg_store_install_schema' ) ) {
 
         $found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
         if ( $found === $table ) {
-            update_option( 'sywat_reg_store_schema_ver', SYWAT_REG_STORE_SCHEMA_VERSION, true );
+            update_option( 'sywat_reg_store_schema_ver', SYWAT_REG_STORE_SCHEMA_VERSION, false );
             return true;
         }
 
@@ -201,13 +201,104 @@ if ( ! function_exists( 'sywat_reg_store_ensure_ready' ) ) {
     }
 }
 
+if ( ! function_exists( 'sywat_reg_store_tx_state' ) ) {
+    /**
+     * Internal static transaction depth tracker for nested-safe InnoDB transactions.
+     *
+     * @param string $op Operation ('get', 'inc', 'dec').
+     * @return int       Current transaction nesting depth.
+     */
+    function sywat_reg_store_tx_state( $op ) {
+        static $depth = 0;
+
+        if ( $op === 'inc' ) {
+            $depth++;
+        } elseif ( $op === 'dec' ) {
+            $depth = max( 0, $depth - 1 );
+        }
+
+        return $depth;
+    }
+}
+
+if ( ! function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+    /**
+     * Begin a nested-safe InnoDB transaction (uses SAVEPOINT when already inside an outer transaction).
+     *
+     * @return bool True when a transaction or savepoint was started.
+     */
+    function sywat_reg_store_begin_transaction() {
+        global $wpdb;
+
+        $depth = sywat_reg_store_tx_state( 'get' );
+        if ( $depth === 0 ) {
+            $wpdb->query( 'START TRANSACTION' );
+        } else {
+            $wpdb->query( 'SAVEPOINT sywat_sp_' . intval( $depth ) );
+        }
+        sywat_reg_store_tx_state( 'inc' );
+
+        return true;
+    }
+}
+
+if ( ! function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+    /**
+     * Commit the active nested-safe InnoDB transaction or release the inner savepoint.
+     *
+     * @return bool
+     */
+    function sywat_reg_store_commit_transaction() {
+        global $wpdb;
+
+        $depth = sywat_reg_store_tx_state( 'get' );
+        if ( $depth <= 0 ) {
+            return false;
+        }
+
+        $remaining = sywat_reg_store_tx_state( 'dec' );
+        if ( $remaining === 0 ) {
+            $wpdb->query( 'COMMIT' );
+        } else {
+            $wpdb->query( 'RELEASE SAVEPOINT sywat_sp_' . intval( $remaining ) );
+        }
+
+        return true;
+    }
+}
+
+if ( ! function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+    /**
+     * Roll back the active nested-safe InnoDB transaction or rewind to the inner savepoint.
+     *
+     * @return bool
+     */
+    function sywat_reg_store_rollback_transaction() {
+        global $wpdb;
+
+        $depth = sywat_reg_store_tx_state( 'get' );
+        if ( $depth <= 0 ) {
+            return false;
+        }
+
+        $remaining = sywat_reg_store_tx_state( 'dec' );
+        if ( $remaining === 0 ) {
+            $wpdb->query( 'ROLLBACK' );
+        } else {
+            $wpdb->query( 'ROLLBACK TO SAVEPOINT sywat_sp_' . intval( $remaining ) );
+        }
+
+        return true;
+    }
+}
+
 if ( ! function_exists( 'sywat_reg_store_lock_state' ) ) {
     /**
      * Internal static registry for re-entrant per-tournament MySQL named locks held by this PHP process.
      *
-     * @param string   $op     Operation ('get', 'inc', 'dec').
-     * @param string   $t_slug Sanitized tournament slug.
-     * @return int             Current re-entrant depth for $t_slug.
+     * @param string $op     Operation ('get', 'inc', 'dec').
+     * @param string $t_slug Sanitized tournament slug.
+     * @return int           Current re-entrant depth for $t_slug.
      */
     function sywat_reg_store_lock_state( $op, $t_slug ) {
         static $locks = array();
@@ -381,7 +472,7 @@ if ( ! function_exists( 'sywat_reg_store_prepare_row_tuple' ) ) {
 
 if ( ! function_exists( 'sywat_reg_store_bulk_insert_tuples' ) ) {
     /**
-     * Batch-insert normalized registration tuples in chunks of 250 inside an explicit MySQL transaction.
+     * Batch-insert normalized registration tuples in chunks of 250 inside a nested-safe transaction.
      *
      * @param array $tuples List of prepared row tuples from sywat_reg_store_prepare_row_tuple().
      * @return bool
@@ -396,7 +487,7 @@ if ( ! function_exists( 'sywat_reg_store_bulk_insert_tuples' ) ) {
         $table  = sywat_reg_store_table_name();
         $chunks = array_chunk( $tuples, 250 );
 
-        $wpdb->query( 'START TRANSACTION' );
+        sywat_reg_store_begin_transaction();
 
         foreach ( $chunks as $chunk ) {
             $placeholders = array();
@@ -446,12 +537,12 @@ if ( ! function_exists( 'sywat_reg_store_bulk_insert_tuples' ) ) {
 
             $res = $wpdb->query( $wpdb->prepare( $sql, $values ) );
             if ( false === $res ) {
-                $wpdb->query( 'ROLLBACK' );
+                sywat_reg_store_rollback_transaction();
                 return false;
             }
         }
 
-        $wpdb->query( 'COMMIT' );
+        sywat_reg_store_commit_transaction();
         return true;
     }
 }
@@ -543,7 +634,7 @@ if ( ! function_exists( 'sywat_reg_store_backfill_active_tournaments' ) ) {
 
         if ( sywat_reg_store_bulk_insert_tuples( $tuples ) ) {
             update_option( 'sywat_reg_store_seeded_slugs', $seeded_map, false );
-            update_option( 'sywat_reg_store_backfill_v1_done', '1', true );
+            update_option( 'sywat_reg_store_backfill_v1_done', '1', false );
         }
     }
 }
@@ -670,25 +761,45 @@ if ( ! function_exists( 'sywat_reg_store_hydrate_db_row' ) ) {
 
 if ( ! function_exists( 'sywat_reg_store_get_record' ) ) {
     /**
-     * Fetch a single active (non-deleted) registration record in O(1) via unique index.
+     * Fetch a single active (non-deleted) registration record in O(1).
+     * Supports both ( $tourn_name, $reg_id ) and single-argument ( $reg_id ) signatures.
      *
-     * @param string $tourn_name Tournament name or slug.
-     * @param string $reg_id     Registration ID.
+     * @param string $tourn_name_or_id Tournament name/slug (or registration ID when $reg_id is empty).
+     * @param string $reg_id           Optional registration ID.
      * @return array|null
      */
-    function sywat_reg_store_get_record( $tourn_name, $reg_id ) {
+    function sywat_reg_store_get_record( $tourn_name_or_id, $reg_id = '' ) {
         global $wpdb;
 
+        if ( ! sywat_reg_store_ensure_ready() ) {
+            return null;
+        }
+
+        $table = sywat_reg_store_table_name();
+
+        if ( trim( (string) $reg_id ) === '' ) {
+            $clean_id = trim( (string) $tourn_name_or_id );
+            if ( $clean_id === '' ) {
+                return null;
+            }
+            $row = $wpdb->get_row(
+                $wpdb->prepare(
+                    "SELECT record_json, version, updated_at, shop_id FROM {$table} WHERE reg_id = %s AND is_deleted = 0 LIMIT 1",
+                    $clean_id
+                )
+            );
+            return sywat_reg_store_hydrate_db_row( $row );
+        }
+
         $clean_id = trim( (string) $reg_id );
-        $t_slug   = sanitize_title( (string) $tourn_name );
+        $t_slug   = sanitize_title( (string) $tourn_name_or_id );
         if ( $clean_id === '' || $t_slug === '' ) {
             return null;
         }
 
-        sywat_reg_store_ensure_tournament_seeded( $tourn_name );
+        sywat_reg_store_ensure_tournament_seeded( $tourn_name_or_id );
 
-        $table = sywat_reg_store_table_name();
-        $row   = $wpdb->get_row(
+        $row = $wpdb->get_row(
             $wpdb->prepare(
                 "SELECT record_json, version, updated_at, shop_id FROM {$table} WHERE tournament_slug = %s AND reg_id = %s AND is_deleted = 0 LIMIT 1",
                 $t_slug,
@@ -1016,7 +1127,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
         $table = sywat_reg_store_table_name();
 
         if ( $manage_tx ) {
-            $wpdb->query( 'START TRANSACTION' );
+            sywat_reg_store_begin_transaction();
         }
 
         try {
@@ -1032,7 +1143,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
                 $db_ver = intval( $existing->version );
                 if ( $db_ver !== $expected_version ) {
                     if ( $manage_tx ) {
-                        $wpdb->query( 'ROLLBACK' );
+                        sywat_reg_store_rollback_transaction();
                     }
                     $cur_decoded = json_decode( (string) $existing->record_json, true );
                     if ( is_array( $cur_decoded ) ) {
@@ -1054,7 +1165,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
 
             if ( ! $tuple ) {
                 if ( $manage_tx ) {
-                    $wpdb->query( 'ROLLBACK' );
+                    sywat_reg_store_rollback_transaction();
                 }
                 return array(
                     'success' => false,
@@ -1090,7 +1201,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
 
                 if ( false === $updated ) {
                     if ( $manage_tx ) {
-                        $wpdb->query( 'ROLLBACK' );
+                        sywat_reg_store_rollback_transaction();
                     }
                     return array(
                         'success' => false,
@@ -1126,7 +1237,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
 
                 if ( false === $inserted ) {
                     if ( $manage_tx ) {
-                        $wpdb->query( 'ROLLBACK' );
+                        sywat_reg_store_rollback_transaction();
                     }
                     return array(
                         'success' => false,
@@ -1137,7 +1248,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
             }
 
             if ( $manage_tx ) {
-                $wpdb->query( 'COMMIT' );
+                sywat_reg_store_commit_transaction();
             }
 
             $saved_record = $tuple['record'];
@@ -1180,7 +1291,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_record' ) ) {
 
 if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
     /**
-     * Atomically save multiple registration records for a tournament inside a single MySQL transaction
+     * Atomically save multiple registration records for a tournament inside a nested-safe transaction
      * and tournament lock, performing a single consolidated master-option sync on commit.
      *
      * @param string $tourn_name Tournament display name.
@@ -1189,8 +1300,6 @@ if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
      * @return array             Summary ('success', 'saved_records', 'message', 'code').
      */
     function sywat_reg_store_upsert_batch( $tourn_name, $records, $args = array() ) {
-        global $wpdb;
-
         $t_slug = sanitize_title( (string) $tourn_name );
         if ( $t_slug === '' || ! is_array( $records ) ) {
             return array(
@@ -1225,7 +1334,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
         }
 
         $saved_records = array();
-        $wpdb->query( 'START TRANSACTION' );
+        sywat_reg_store_begin_transaction();
 
         try {
             foreach ( $records as $reg ) {
@@ -1250,7 +1359,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
                 );
 
                 if ( empty( $res['success'] ) ) {
-                    $wpdb->query( 'ROLLBACK' );
+                    sywat_reg_store_rollback_transaction();
                     return array(
                         'success'         => false,
                         'code'            => isset( $res['code'] ) ? $res['code'] : 'batch_failed',
@@ -1264,7 +1373,7 @@ if ( ! function_exists( 'sywat_reg_store_upsert_batch' ) ) {
                 $saved_records[ $rid ] = $res['record'];
             }
 
-            $wpdb->query( 'COMMIT' );
+            sywat_reg_store_commit_transaction();
             sywat_reg_store_sync_legacy_master_option( $tourn_name );
 
             return array(
@@ -1284,27 +1393,69 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
      * Soft-delete a registration record (is_deleted = 1, version + 1, updated_at = UTC now)
      * inside the tournament lock so live delta polling removes the row on all other staff screens,
      * while removing the entry from backward-compatible wp_options keys.
+     * Supports both ( $tourn_name, $reg_id, $args ) and single-argument ( $reg_id ) signatures.
      *
-     * @param string $tourn_name Tournament name or slug.
-     * @param string $reg_id     Registration ID to delete.
-     * @param array  $args       Optional ('expected_version' => int|null, 'defer_master_sync' => bool).
-     * @return array             Result ('success', 'code', 'deleted_record', 'message').
+     * @param string $tourn_name_or_id Tournament name/slug (or registration ID when $reg_id is empty).
+     * @param string $reg_id           Optional registration ID to delete.
+     * @param array  $args             Optional ('expected_version' => int|null, 'defer_master_sync' => bool).
+     * @return array                   Result ('success', 'code', 'deleted_record', 'message').
      */
-    function sywat_reg_store_delete_record( $tourn_name, $reg_id, $args = array() ) {
+    function sywat_reg_store_delete_record( $tourn_name_or_id, $reg_id = '', $args = array() ) {
         global $wpdb;
 
-        $t_slug   = sanitize_title( (string) $tourn_name );
-        $clean_id = substr( trim( (string) $reg_id ), 0, 128 );
-
-        if ( $t_slug === '' || $clean_id === '' ) {
+        if ( ! sywat_reg_store_ensure_ready() ) {
             return array(
                 'success' => false,
-                'code'    => 'invalid_payload',
-                'message' => 'Missing tournament or archer ID.',
+                'code'    => 'store_unavailable',
+                'message' => 'Registration store is unavailable.',
             );
         }
 
-        sywat_reg_store_ensure_tournament_seeded( $tourn_name );
+        $table = sywat_reg_store_table_name();
+
+        if ( trim( (string) $reg_id ) === '' ) {
+            $clean_id = substr( trim( (string) $tourn_name_or_id ), 0, 128 );
+            if ( $clean_id === '' ) {
+                return array(
+                    'success' => false,
+                    'code'    => 'invalid_payload',
+                    'message' => 'Missing archer ID.',
+                );
+            }
+            $lookup = $wpdb->get_row(
+                $wpdb->prepare(
+                    "SELECT tournament_slug, tournament_name FROM {$table} WHERE reg_id = %s LIMIT 1",
+                    $clean_id
+                )
+            );
+            $tourn_name = ( $lookup && ! empty( $lookup->tournament_name ) )
+                ? (string) $lookup->tournament_name
+                : ( $lookup && ! empty( $lookup->tournament_slug ) ? (string) $lookup->tournament_slug : '' );
+            $t_slug     = ( $lookup && ! empty( $lookup->tournament_slug ) ) ? (string) $lookup->tournament_slug : '';
+
+            if ( $t_slug === '' ) {
+                return array(
+                    'success'        => true,
+                    'code'           => 'not_found',
+                    'deleted_record' => null,
+                    'message'        => 'Archer removed.',
+                );
+            }
+        } else {
+            $tourn_name = (string) $tourn_name_or_id;
+            $t_slug     = sanitize_title( $tourn_name );
+            $clean_id   = substr( trim( (string) $reg_id ), 0, 128 );
+
+            if ( $t_slug === '' || $clean_id === '' ) {
+                return array(
+                    'success' => false,
+                    'code'    => 'invalid_payload',
+                    'message' => 'Missing tournament or archer ID.',
+                );
+            }
+
+            sywat_reg_store_ensure_tournament_seeded( $tourn_name );
+        }
 
         if ( ! sywat_reg_store_acquire_lock( $t_slug, 5 ) ) {
             return array(
@@ -1318,9 +1469,8 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
             ? intval( $args['expected_version'] )
             : null;
         $defer_master     = ! empty( $args['defer_master_sync'] );
-        $table            = sywat_reg_store_table_name();
 
-        $wpdb->query( 'START TRANSACTION' );
+        sywat_reg_store_begin_transaction();
 
         try {
             $existing = $wpdb->get_row(
@@ -1336,7 +1486,7 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
             if ( $existing ) {
                 $db_ver = intval( $existing->version );
                 if ( intval( $existing->is_deleted ) === 0 && null !== $expected_version && $expected_version > 0 && $db_ver !== $expected_version ) {
-                    $wpdb->query( 'ROLLBACK' );
+                    sywat_reg_store_rollback_transaction();
                     return array(
                         'success'         => false,
                         'code'            => 'stale_write',
@@ -1362,7 +1512,7 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
                 );
             }
 
-            $wpdb->query( 'COMMIT' );
+            sywat_reg_store_commit_transaction();
 
             $opt_key = 'sywat_t_' . $t_slug . '_' . $clean_id;
             delete_option( $opt_key );
@@ -1381,6 +1531,126 @@ if ( ! function_exists( 'sywat_reg_store_delete_record' ) ) {
         } finally {
             sywat_reg_store_release_lock( $t_slug );
         }
+    }
+}
+
+if ( ! function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+    /**
+     * Soft-delete multiple registration IDs in a set-based SQL UPDATE (is_deleted = 1, version + 1,
+     * updated_at = UTC now) while cleaning up legacy wp_options keys and syncing each affected
+     * tournament's master option once.
+     *
+     * @param array  $reg_ids    List of registration ID strings to delete.
+     * @param string $tourn_name Optional tournament display name/slug scope.
+     * @return array             Result ('success', 'deleted', 'message').
+     */
+    function sywat_reg_store_delete_records_batch( $reg_ids, $tourn_name = '' ) {
+        global $wpdb;
+
+        if ( ! is_array( $reg_ids ) || empty( $reg_ids ) ) {
+            return array(
+                'success' => true,
+                'deleted' => 0,
+                'message' => 'No records to delete.',
+            );
+        }
+
+        if ( ! sywat_reg_store_ensure_ready() ) {
+            return array(
+                'success' => false,
+                'deleted' => 0,
+                'message' => 'Registration store is unavailable.',
+            );
+        }
+
+        $clean_ids = array();
+        foreach ( $reg_ids as $rid ) {
+            $trimmed = substr( trim( (string) $rid ), 0, 128 );
+            if ( $trimmed !== '' ) {
+                $clean_ids[ $trimmed ] = $trimmed;
+            }
+        }
+
+        if ( empty( $clean_ids ) ) {
+            return array(
+                'success' => true,
+                'deleted' => 0,
+                'message' => 'No valid registration IDs provided.',
+            );
+        }
+
+        $table   = sywat_reg_store_table_name();
+        $id_list = array_values( $clean_ids );
+        $t_slug  = sanitize_title( (string) $tourn_name );
+
+        // Resolve affected tournaments so legacy wp_options keys and master maps stay synchronized
+        $affected_tourns = array();
+        $rows_by_tourn   = array();
+
+        foreach ( array_chunk( $id_list, 250 ) as $id_chunk ) {
+            $in_placeholders = implode( ', ', array_fill( 0, count( $id_chunk ), '%s' ) );
+            $sql             = "SELECT tournament_slug, tournament_name, reg_id FROM {$table} WHERE reg_id IN ({$in_placeholders}) AND is_deleted = 0";
+            $params          = $id_chunk;
+            if ( $t_slug !== '' ) {
+                $sql     .= ' AND tournament_slug = %s';
+                $params[] = $t_slug;
+            }
+            $found_rows = $wpdb->get_results( $wpdb->prepare( $sql, $params ) );
+            if ( is_array( $found_rows ) ) {
+                foreach ( $found_rows as $fr ) {
+                    $ts = (string) $fr->tournament_slug;
+                    $tn = ! empty( $fr->tournament_name ) ? (string) $fr->tournament_name : $ts;
+                    $affected_tourns[ $ts ] = $tn;
+                    $rows_by_tourn[ $ts ][] = (string) $fr->reg_id;
+                }
+            }
+        }
+
+        $now_utc       = gmdate( 'Y-m-d H:i:s' );
+        $deleted_total = 0;
+
+        sywat_reg_store_begin_transaction();
+
+        try {
+            foreach ( array_chunk( $id_list, 250 ) as $id_chunk ) {
+                $in_placeholders = implode( ', ', array_fill( 0, count( $id_chunk ), '%s' ) );
+                $sql             = "UPDATE {$table} SET is_deleted = 1, version = version + 1, updated_at = %s WHERE reg_id IN ({$in_placeholders}) AND is_deleted = 0";
+                $params          = array_merge( array( $now_utc ), $id_chunk );
+                if ( $t_slug !== '' ) {
+                    $sql     .= ' AND tournament_slug = %s';
+                    $params[] = $t_slug;
+                }
+                $affected = $wpdb->query( $wpdb->prepare( $sql, $params ) );
+                if ( is_numeric( $affected ) ) {
+                    $deleted_total += intval( $affected );
+                }
+            }
+
+            sywat_reg_store_commit_transaction();
+        } catch ( \Throwable $e ) {
+            sywat_reg_store_rollback_transaction();
+            return array(
+                'success' => false,
+                'deleted' => 0,
+                'message' => 'Database error during batch deletion: ' . $e->getMessage(),
+            );
+        }
+
+        foreach ( $rows_by_tourn as $ts => $del_ids ) {
+            foreach ( $del_ids as $did ) {
+                $opt_key = 'sywat_t_' . $ts . '_' . $did;
+                delete_option( $opt_key );
+                wp_cache_delete( $opt_key, 'options' );
+            }
+            $tn = isset( $affected_tourns[ $ts ] ) ? $affected_tourns[ $ts ] : $ts;
+            sywat_reg_store_sync_legacy_master_option( $tn );
+        }
+
+        return array(
+            'success' => true,
+            'deleted' => $deleted_total,
+            'message' => 'Batch deleted.',
+        );
     }
 }
 
