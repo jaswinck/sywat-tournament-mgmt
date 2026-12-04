@@ -1,10 +1,10 @@
 /**
  * Client Script: Score Engine Interactivity & Isolated Real-Time Auto-Save
  * Path: assets/js/sywat-scores.js
- * Description: Instantaneous zero-reload shooting line (with per-tournament sessionStorage persistence), single-button Unentered / Show All score status (pinning active mid-entry rows so keyboard flow never jumps), and live search filtering; live Line Score Tracker counter & badge synchronization (counting scores, X counts, and incomplete round "INC" flags in real time); dynamic TFAA target URL switcher; range validation; stale-filtered local draft recovery; isolated per-archer serialized admin-ajax.php auto-save (on blur of modified rows, Enter key, INC toggle, and page hide); isolated uncommitted-only Save Scores toolbar action; offline sync; inline locked-line validation on CSV export; automatic 4.5-second dismissal for all server-rendered and client-side success/error notices; and optimizer-safe delegated data-sywat-action listeners.
+ * Description: Instantaneous zero-reload shooting line (with per-tournament sessionStorage persistence), single-button Unentered / Show All score status (pinning active mid-entry rows so keyboard flow never jumps), and live search filtering; live Line Score Tracker counter & badge synchronization (counting scores, X counts, and incomplete round "INC" flags in real time); dynamic TFAA target URL switcher; range validation; stale-filtered local draft recovery; isolated per-archer serialized admin-ajax.php auto-save (on blur of modified rows, Enter key, INC toggle, and page hide) with version-based optimistic locking (expected_version forwarding, data-version sync, and HTTP 409 stale-write conflict alerting); isolated uncommitted-only Save Scores toolbar action; offline sync; inline locked-line validation on CSV export; automatic 4.5-second dismissal for all server-rendered and client-side success/error notices; and optimizer-safe delegated data-sywat-action listeners.
  * Compliance: Pure vanilla JS — zero jQuery dependency, zero inline style mutations (uses .sywat-hidden / .sywat-btn-filter-active / .sywat-btn-secondary class toggling), zero document-level keydown listeners, delegated data-sywat-action handlers.
  * Author: SYWAT Archery
- * Version: 7.7.2
+ * Version: 7.8.0
  */
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -441,7 +441,7 @@ document.addEventListener('DOMContentLoaded', function() {
     syncLineTrackerCounts();
     applyScoresLineAndSearchFilter();
 
-    // 11. Isolated Per-Archer Serialized Background Auto-Save (admin-ajax.php)
+    // 11. Isolated Per-Archer Serialized Background Auto-Save (admin-ajax.php with Optimistic Locking)
     function performBackgroundSave(regId, options) {
         const opts = options || {};
         const row  = document.querySelector('.sywat-score-row[data-id="' + regId + '"]');
@@ -488,6 +488,8 @@ document.addEventListener('DOMContentLoaded', function() {
         inFlightSaves.add(regId);
         setRowStatus(regId, 'saving', '⏳ Saving...');
 
+        const expectedVersion = parseInt(row.getAttribute('data-version') || '', 10);
+
         const formData = new FormData();
         formData.append('action', 'sywat_autosave_single_score');
         formData.append('sywat_action', 'autosave_single_score');
@@ -497,6 +499,9 @@ document.addEventListener('DOMContentLoaded', function() {
         formData.append('score', scoreVal);
         formData.append('x_count', xVal);
         formData.append('is_inc', incVal);
+        if (!isNaN(expectedVersion) && expectedVersion > 0) {
+            formData.append('expected_version', String(expectedVersion));
+        }
 
         return fetch(ajaxUrl, {
             method: 'POST',
@@ -507,10 +512,15 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(function(res) { return res.json(); })
         .then(function(data) {
             if (data && data.success) {
+                const payload     = (data.data && typeof data.data === 'object') ? data.data : {};
                 const latestScore = scoreInput ? (scoreInput.value.trim() !== '' ? String(parseInt(scoreInput.value.trim(), 10) || 0) : '0') : '0';
                 const latestX     = xInput ? (xInput.value.trim() !== '' ? String(parseInt(xInput.value.trim(), 10) || 0) : '0') : '0';
                 const latestInc   = getRowIncValue(row);
                 const matchesNow  = (latestScore === scoreVal && latestX === xVal && latestInc === incVal);
+
+                if (payload.version) {
+                    row.setAttribute('data-version', String(payload.version));
+                }
 
                 if (scoreInput)    scoreInput.setAttribute('data-original-val', scoreVal);
                 if (xInput)        xInput.setAttribute('data-original-val', xVal);
@@ -524,10 +534,18 @@ document.addEventListener('DOMContentLoaded', function() {
                     queuedSaves.add(regId);
                 }
                 return true;
-            } else {
-                setRowStatus(regId, 'draft', '⚡ Local Draft');
+            }
+
+            const errPayload = (data && data.data && typeof data.data === 'object') ? data.data : {};
+            if (errPayload.code === 'stale_write') {
+                queuedSaves.delete(regId);
+                setRowStatus(regId, 'error', '⚠️ Stale — Refresh');
+                showInlineNotice('error', errPayload.message || 'Updated by another staff member — refresh row.');
                 return false;
             }
+
+            setRowStatus(regId, 'draft', '⚡ Local Draft');
+            return false;
         })
         .catch(function() {
             setRowStatus(regId, 'draft', '⚠️ Offline Draft');
