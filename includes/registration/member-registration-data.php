@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member Self-Registration Data Access Layer
  * Path: includes/registration/member-registration-data.php
- * Description: Pure database, option, and user-meta retrieval engine for the Member Online Registration portal ([sywat_member_register]). Fetches open tournaments, scoped tournament registrations, raw Head of Household & linked dependent records, and active division records with zero HTML rendering.
- * Compliance: Pure data layer — zero HTML output, zero presentation formatting, omitted closing PHP tag.
+ * Description: Pure database, option, and user-meta retrieval engine for the Member Online Registration portal ([sywat_member_register]). Fetches open tournaments, scoped tournament registrations directly from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (sywat_reg_store_get_tournament_records), raw Head of Household & linked dependent records, and active division records with zero HTML rendering.
+ * Compliance: Pure data layer — zero HTML output, zero presentation formatting, indexed InnoDB reads, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -112,13 +112,25 @@ if ( ! function_exists( 'sywat_member_reg_get_open_tournaments_data' ) ) {
 }
 
 /**
- * Retrieve all persisted registration records for a single tournament via a scoped options query.
+ * Retrieve all persisted registration records for a single tournament directly from the
+ * indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback).
  *
  * @param string $tourn_name Tournament title.
  * @return array<int, array> List of registration records for the tournament.
  */
 if ( ! function_exists( 'sywat_member_reg_get_tournament_registrations' ) ) {
     function sywat_member_reg_get_tournament_registrations( $tourn_name ) {
+        if ( trim( (string) $tourn_name ) === '' ) {
+            return array();
+        }
+
+        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+            return sywat_reg_store_get_tournament_records(
+                $tourn_name,
+                array( 'exclude_historical' => true )
+            );
+        }
+
         global $wpdb;
 
         $t_slug = sanitize_title( (string) $tourn_name );
