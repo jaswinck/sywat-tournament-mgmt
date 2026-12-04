@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Data Access & Aggregation Engine
  * Path: includes/results/results-data.php
- * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries (including 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (single-query season batching, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, single-pass O(1) computational hoisting, omitted closing PHP tag.
+ * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (including 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.6
+ * Version: 1.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -14,8 +14,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Fetches distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
- * Queries custom scores tables and active tournament registration options (excluding archived "_hist_" records),
- * returning ONLY complete (Name, Division, Gender, Style) profiles.
+ * Queries custom scores tables and active tournament registration records via the indexed InnoDB store
+ * (with legacy wp_options fallback excluding archived "_hist_" records), returning ONLY complete
+ * (Name, Division, Gender, Style) profiles.
  *
  * @return array List of shooter objects for JS localization.
  */
@@ -73,22 +74,20 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             }
         }
 
-        // 2. Secondary Query: Active tournament options store (sywat_t_%, excluding archived "_hist_" migration rows)
-        $opt_results = $wpdb->get_results(
-            "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\\_hist\\_%'"
-        );
+        // 2. Secondary Source: Active tournament registration records via InnoDB store (with wp_options fallback)
+        if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+            $active_records = sywat_reg_store_get_all_active_records();
+            if ( is_array( $active_records ) ) {
+                foreach ( $active_records as $reg ) {
+                    if ( ! is_array( $reg ) || empty( $reg['name'] ) ) {
+                        continue;
+                    }
+                    $name     = trim( (string) $reg['name'] );
+                    $division = isset( $reg['division'] ) ? trim( (string) $reg['division'] ) : '';
+                    $gender   = isset( $reg['gender'] ) ? trim( (string) $reg['gender'] ) : '';
+                    $style    = isset( $reg['style'] ) ? trim( (string) $reg['style'] ) : '';
+                    $phone    = isset( $reg['phone'] ) ? trim( (string) $reg['phone'] ) : '';
 
-        if ( is_array( $opt_results ) ) {
-            foreach ( $opt_results as $row ) {
-                $reg = maybe_unserialize( $row->option_value );
-                if ( is_array( $reg ) && ! empty( $reg['name'] ) ) {
-                    $name     = trim( $reg['name'] );
-                    $division = isset( $reg['division'] ) ? trim( $reg['division'] ) : '';
-                    $gender   = isset( $reg['gender'] ) ? trim( $reg['gender'] ) : '';
-                    $style    = isset( $reg['style'] ) ? trim( $reg['style'] ) : '';
-                    $phone    = isset( $reg['phone'] ) ? trim( $reg['phone'] ) : '';
-
-                    // Require complete profiles only (must have name, division, and style)
                     if ( empty( $name ) || empty( $style ) || empty( $division ) || strcasecmp( $division, 'No Show' ) === 0 || strcasecmp( $style, 'No Show' ) === 0 ) {
                         continue;
                     }
@@ -112,6 +111,46 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
                     }
                 }
             }
+        } else {
+            $opt_results = $wpdb->get_results(
+                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\\_hist\\_%'"
+            );
+
+            if ( is_array( $opt_results ) ) {
+                foreach ( $opt_results as $row ) {
+                    $reg = maybe_unserialize( $row->option_value );
+                    if ( is_array( $reg ) && ! empty( $reg['name'] ) ) {
+                        $name     = trim( $reg['name'] );
+                        $division = isset( $reg['division'] ) ? trim( $reg['division'] ) : '';
+                        $gender   = isset( $reg['gender'] ) ? trim( $reg['gender'] ) : '';
+                        $style    = isset( $reg['style'] ) ? trim( $reg['style'] ) : '';
+                        $phone    = isset( $reg['phone'] ) ? trim( $reg['phone'] ) : '';
+
+                        // Require complete profiles only (must have name, division, and style)
+                        if ( empty( $name ) || empty( $style ) || empty( $division ) || strcasecmp( $division, 'No Show' ) === 0 || strcasecmp( $style, 'No Show' ) === 0 ) {
+                            continue;
+                        }
+
+                        $div_rec   = $has_div_res ? sywat_results_resolve_division_record( $division ) : null;
+                        $style_rec = $has_style_res ? sywat_results_resolve_style_record( $style ) : null;
+                        $norm_div  = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : $division;
+                        $norm_sty  = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : $style;
+
+                        $key = strtolower( $name . '___' . $norm_div . '___' . $gender . '___' . $norm_sty );
+                        if ( ! isset( $seen_keys[ $key ] ) ) {
+                            $seen_keys[ $key ] = true;
+                            $shooters[]        = array(
+                                'name'      => $name,
+                                'full_name' => $name,
+                                'division'  => $norm_div,
+                                'gender'    => $gender,
+                                'style'     => $norm_sty,
+                                'phone'     => $phone,
+                            );
+                        }
+                    }
+                }
+            }
         }
 
         return $shooters;
@@ -119,36 +158,51 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
 }
 
 /**
- * Fetch all registered score records for a given tournament, normalizing division and style
- * labels via O(1) lookup maps, stripping legacy TFAA class codes from imported names,
- * and preserving registration 'type' (e.g., 'Guest'), 'is_inc', Inside-Out ('io_count' / 'has_io'),
- * and multi-day round score breakdowns (r1/r2/r3). Defaults blank/unset score fields to 0
- * so every roster entry is included.
+ * Fetch all registered score records for a given tournament from the indexed InnoDB store
+ * (with legacy wp_options fallback), normalizing division and style labels via O(1) lookup maps,
+ * stripping legacy TFAA class codes from imported names, and preserving registration 'type'
+ * (e.g., 'Guest'), 'is_inc', Inside-Out ('io_count' / 'has_io'), and multi-day round score
+ * breakdowns (r1/r2/r3). Defaults blank/unset score fields to 0 so every roster entry is included.
  *
  * @param string $t_name Tournament title.
  * @return array         Normalized list of score entries for the tournament.
  */
 if ( ! function_exists( 'sywat_get_tournament_scores' ) ) {
     function sywat_get_tournament_scores( $t_name ) {
-        global $wpdb;
-
-        $t_slug         = sanitize_title( $t_name );
         $scores         = array();
         $has_div_res    = function_exists( 'sywat_results_resolve_division_record' );
         $has_style_res  = function_exists( 'sywat_results_resolve_style_record' );
         $has_clean_name = function_exists( 'sywat_results_clean_archer_name' );
 
-        $results = $wpdb->get_results( $wpdb->prepare(
-            "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-            $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%'
-        ) );
+        $records = array();
+        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+            $records = sywat_reg_store_get_tournament_records(
+                $t_name,
+                array( 'exclude_historical' => false )
+            );
+        } else {
+            global $wpdb;
+            $t_slug  = sanitize_title( $t_name );
+            $results = $wpdb->get_results( $wpdb->prepare(
+                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%'
+            ) );
 
-        if ( ! is_array( $results ) ) {
+            if ( is_array( $results ) ) {
+                foreach ( $results as $row ) {
+                    $reg = maybe_unserialize( $row->option_value );
+                    if ( is_array( $reg ) ) {
+                        $records[] = $reg;
+                    }
+                }
+            }
+        }
+
+        if ( ! is_array( $records ) ) {
             return $scores;
         }
 
-        foreach ( $results as $row ) {
-            $reg = maybe_unserialize( $row->option_value );
+        foreach ( $records as $reg ) {
             if ( is_array( $reg ) ) {
                 $score_val  = ( isset( $reg['score'] ) && $reg['score'] !== '' && $reg['score'] !== null ) ? intval( $reg['score'] ) : 0;
                 $x_val      = ( isset( $reg['x_count'] ) && $reg['x_count'] !== '' && $reg['x_count'] !== null ) ? intval( $reg['x_count'] ) : 0;
@@ -205,8 +259,8 @@ if ( ! function_exists( 'sywat_get_tournament_scores' ) ) {
 }
 
 /**
- * Aggregates season standings grouped by Division + Gender -> Style using a single
- * batched SQL query across all published tournaments in the season.
+ * Aggregates season standings grouped by Division + Gender -> Style across all published
+ * tournaments in the season via indexed InnoDB store reads (with legacy wp_options fallback).
  * EXCLUDES all incomplete ("[INC]") rounds, Guest entries (type === 'Guest', style === 'Guest',
  * or '[Guest]' tags), score-0 cards, and secondary re-entries entirely.
  * Resolves each archer's canonical O(1) identity key in a single pass via
@@ -221,8 +275,6 @@ if ( ! function_exists( 'sywat_get_tournament_scores' ) ) {
  */
 if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
     function sywat_aggregate_season_standings( $season_slug ) {
-        global $wpdb;
-
         $seasons          = function_exists( 'sywat_get_seasons' ) ? sywat_get_seasons() : array();
         $season           = isset( $seasons[ $season_slug ] ) ? $seasons[ $season_slug ] : null;
         $best_n           = ( $season && isset( $season['best_n_count'] ) ) ? intval( $season['best_n_count'] ) : 3;
@@ -242,22 +294,14 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
 
         $matching_tournaments = array();
         $tourn_lookup_lower   = array();
-        $prefix_to_tourn      = array();
-        $like_clauses         = array();
-        $like_params          = array();
 
         foreach ( $all_tournaments as $t_name => $t_data ) {
             $t_season     = function_exists( 'sywat_get_tournament_season_slug' ) ? sywat_get_tournament_season_slug( $t_data ) : '';
             $is_published = ! empty( $t_data['scores_published'] );
 
             if ( $t_season === $season_slug && $is_published ) {
-                $t_slug                                             = sanitize_title( $t_name );
-                $prefix                                             = 'sywat_t_' . $t_slug . '_';
                 $matching_tournaments[ $t_name ]                    = ( stripos( $t_name, 'state' ) !== false );
                 $tourn_lookup_lower[ strtolower( trim( $t_name ) ) ] = $t_name;
-                $prefix_to_tourn[ $prefix ]                         = $t_name;
-                $like_clauses[]                                     = 'option_name LIKE %s';
-                $like_params[]                                      = $wpdb->esc_like( $prefix ) . '%';
             }
         }
 
@@ -269,41 +313,76 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
             );
         }
 
-        // Sort prefix map by length descending so longer tournament slugs match first
-        uksort( $prefix_to_tourn, function( $a, $b ) {
-            return strlen( $b ) <=> strlen( $a );
-        } );
-
-        // Single batched SQL query across all published season tournaments
-        $sql     = "SELECT option_name, option_value FROM {$wpdb->options} WHERE " . implode( ' OR ', $like_clauses );
-        $results = $wpdb->get_results( $wpdb->prepare( $sql, $like_params ) );
-
-        $scores_by_tourn = array();
-        if ( is_array( $results ) ) {
-            foreach ( $results as $row ) {
-                $reg = maybe_unserialize( $row->option_value );
-                if ( ! is_array( $reg ) ) {
-                    continue;
+        $records_by_tourn = array();
+        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+            foreach ( array_keys( $matching_tournaments ) as $t_name ) {
+                $t_recs = sywat_reg_store_get_tournament_records(
+                    $t_name,
+                    array( 'exclude_historical' => false )
+                );
+                if ( is_array( $t_recs ) && ! empty( $t_recs ) ) {
+                    $records_by_tourn[ $t_name ] = $t_recs;
                 }
+            }
+        } else {
+            global $wpdb;
+            $prefix_to_tourn = array();
+            $like_clauses    = array();
+            $like_params     = array();
 
-                // Resolve owning tournament name
-                $resolved_tourn = '';
-                if ( ! empty( $reg['tournament'] ) ) {
-                    $t_lower = strtolower( trim( (string) $reg['tournament'] ) );
-                    if ( isset( $tourn_lookup_lower[ $t_lower ] ) ) {
-                        $resolved_tourn = $tourn_lookup_lower[ $t_lower ];
+            foreach ( array_keys( $matching_tournaments ) as $t_name ) {
+                $t_slug                      = sanitize_title( $t_name );
+                $prefix                      = 'sywat_t_' . $t_slug . '_';
+                $prefix_to_tourn[ $prefix ]  = $t_name;
+                $like_clauses[]              = 'option_name LIKE %s';
+                $like_params[]               = $wpdb->esc_like( $prefix ) . '%';
+            }
+
+            uksort( $prefix_to_tourn, function( $a, $b ) {
+                return strlen( $b ) <=> strlen( $a );
+            } );
+
+            $sql     = "SELECT option_name, option_value FROM {$wpdb->options} WHERE " . implode( ' OR ', $like_clauses );
+            $results = $wpdb->get_results( $wpdb->prepare( $sql, $like_params ) );
+
+            if ( is_array( $results ) ) {
+                foreach ( $results as $row ) {
+                    $reg = maybe_unserialize( $row->option_value );
+                    if ( ! is_array( $reg ) ) {
+                        continue;
                     }
-                }
-                if ( $resolved_tourn === '' && isset( $row->option_name ) ) {
-                    $opt_name = (string) $row->option_name;
-                    foreach ( $prefix_to_tourn as $pfx => $cand_tourn ) {
-                        if ( strpos( $opt_name, $pfx ) === 0 ) {
-                            $resolved_tourn = $cand_tourn;
-                            break;
+
+                    $resolved_tourn = '';
+                    if ( ! empty( $reg['tournament'] ) ) {
+                        $t_lower = strtolower( trim( (string) $reg['tournament'] ) );
+                        if ( isset( $tourn_lookup_lower[ $t_lower ] ) ) {
+                            $resolved_tourn = $tourn_lookup_lower[ $t_lower ];
                         }
                     }
+                    if ( $resolved_tourn === '' && isset( $row->option_name ) ) {
+                        $opt_name = (string) $row->option_name;
+                        foreach ( $prefix_to_tourn as $pfx => $cand_tourn ) {
+                            if ( strpos( $opt_name, $pfx ) === 0 ) {
+                                $resolved_tourn = $cand_tourn;
+                                break;
+                            }
+                        }
+                    }
+                    if ( $resolved_tourn !== '' && isset( $matching_tournaments[ $resolved_tourn ] ) ) {
+                        $records_by_tourn[ $resolved_tourn ][] = $reg;
+                    }
                 }
-                if ( $resolved_tourn === '' || ! isset( $matching_tournaments[ $resolved_tourn ] ) ) {
+            }
+        }
+
+        $scores_by_tourn = array();
+        foreach ( $records_by_tourn as $t_name => $t_regs ) {
+            if ( ! isset( $matching_tournaments[ $t_name ] ) || ! is_array( $t_regs ) ) {
+                continue;
+            }
+
+            foreach ( $t_regs as $reg ) {
+                if ( ! is_array( $reg ) ) {
                     continue;
                 }
 
@@ -312,7 +391,7 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
                     continue;
                 }
 
-                $raw_name  = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : 'Archer';
+                $raw_name = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : 'Archer';
                 if ( $has_clean_name && $raw_name !== '' ) {
                     $raw_name = sywat_results_clean_archer_name( $raw_name );
                 }
@@ -367,7 +446,7 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
                     $archer_key = 'ex_' . $name_keys['exact'];
                 }
 
-                $scores_by_tourn[ $resolved_tourn ][] = array(
+                $scores_by_tourn[ $t_name ][] = array(
                     'id'         => isset( $reg['id'] ) ? $reg['id'] : '',
                     'name'       => $raw_name,
                     'tfaa_id'    => isset( $reg['tfaa_id'] ) ? trim( (string) $reg['tfaa_id'] ) : '',
@@ -379,7 +458,7 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
                     'style'      => $norm_sty,
                     'score'      => $score_val,
                     'x_count'    => $x_val,
-                    'tournament' => $resolved_tourn,
+                    'tournament' => $t_name,
                 );
             }
         }
