@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Data Layer
  * Path: includes/roles/roles-data.php
- * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups, isolates rare admin settings and temporary cutover/migration tools into the collapsible advanced_migration group, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps), resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and exposes the read-only portal data bundle.
+ * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps), resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and exposes the read-only portal data bundle.
  * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero output at include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -61,10 +61,6 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
                     'lock_unlock_lines'  => array(
                         'label'       => 'Lock / Unlock Shooting Lines',
                         'description' => 'Lock completed shooting lines to freeze scores, or unlock them for edits.',
-                    ),
-                    'export_scores_csv'  => array(
-                        'label'       => 'Export Scores CSV',
-                        'description' => 'Download locked tournament scorecards as a CSV spreadsheet.',
                     ),
                     'quick_edit_results' => array(
                         'label'       => 'Quick-Edit Public Results',
@@ -133,6 +129,10 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
                     'manage_roles'         => array(
                         'label'       => 'Manage Roles & Permissions',
                         'description' => 'Access this Roles & Permissions screen to edit roles and permissions.',
+                    ),
+                    'export_scores_csv'    => array(
+                        'label'       => 'Export Scores CSV (Temporary)',
+                        'description' => 'Download locked tournament scorecards as a CSV spreadsheet during cutover.',
                     ),
                     'sync_tfaa_links'      => array(
                         'label'       => 'Sync TFAA Links & Scores (Temporary)',
@@ -251,8 +251,8 @@ if ( ! function_exists( 'sywat_roles_derive_menus_from_caps' ) ) {
                 continue;
             }
             foreach ( $group_data['items'] as $menu_key => $menu_meta ) {
-                $allowed      = 0;
-                $req_caps     = ! empty( $menu_meta['caps'] ) && is_array( $menu_meta['caps'] ) ? $menu_meta['caps'] : array();
+                $allowed  = 0;
+                $req_caps = ! empty( $menu_meta['caps'] ) && is_array( $menu_meta['caps'] ) ? $menu_meta['caps'] : array();
                 foreach ( $req_caps as $cap_key ) {
                     if ( ! empty( $role_caps[ $cap_key ] ) ) {
                         $allowed = 1;
