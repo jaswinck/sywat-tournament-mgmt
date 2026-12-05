@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Public Tournament Results View
  * Path: includes/results/results-tournaments.php
- * Description: Pure presentation and quick-edit controller for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence and optimistic concurrency (expected_version) for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
- * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, opt-out shielded script blocks, class-based visibility toggling, optimistic concurrency enforcement on operational Quick Edit writes, omitted closing PHP tag.
+ * Description: Pure presentation and quick-edit controller for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence and accurate stale_write optimistic concurrency checking (expected_version) for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
+ * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, opt-out shielded script blocks, class-based visibility toggling, accurate array-based optimistic concurrency enforcement on operational Quick Edit writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.4
+ * Version: 7.3.5
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -127,9 +127,16 @@ if ( ! function_exists( 'sywat_handle_results_quick_edit' ) ) {
                     }
                     $upsert_res = sywat_reg_store_upsert_record( $reg, $upsert_opts );
                     if ( is_wp_error( $upsert_res ) ) {
-                        $err_msg = ( $upsert_res->get_error_code() === 'sywat_version_conflict' )
-                            ? 'Conflict detected: another staff member updated this archer record while your Quick Edit modal was open. The latest score has been loaded—please review and retry.'
+                        $err_code = $upsert_res->get_error_code();
+                        $err_msg  = ( $err_code === 'sywat_version_conflict' || $err_code === 'stale_write' )
+                            ? 'Updated by another staff member — refresh row. The latest score has been loaded below; please review and save again if needed.'
                             : $upsert_res->get_error_message();
+                        $GLOBALS['sywat_results_quick_edit_notice'] = '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $err_msg ) . '</div>';
+                    } elseif ( ! is_array( $upsert_res ) || empty( $upsert_res['success'] ) ) {
+                        $res_code = is_array( $upsert_res ) && isset( $upsert_res['code'] ) ? (string) $upsert_res['code'] : 'save_failed';
+                        $err_msg  = ( $res_code === 'stale_write' || $res_code === 'sywat_version_conflict' )
+                            ? 'Updated by another staff member — refresh row. The latest score has been loaded below; please review and save again if needed.'
+                            : ( is_array( $upsert_res ) && ! empty( $upsert_res['message'] ) ? (string) $upsert_res['message'] : 'Unable to save Quick Edit changes.' );
                         $GLOBALS['sywat_results_quick_edit_notice'] = '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $err_msg ) . '</div>';
                     } else {
                         $GLOBALS['sywat_results_quick_edit_notice'] = '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully updated <strong>' . esc_html( $reg['name'] ) . '</strong>.</div>';
@@ -901,9 +908,8 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                                 <select name="style" id="edit_modal_style" required>
                                     <?php foreach ( $quick_edit_styles as $style_label ) : ?>
                                         <option value="<?php echo esc_attr( $style_label ); ?>"><?php echo esc_html( $style_label ); ?></option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
+                                    </select>
+                                </div>
 
                             <div class="sywat-form-grid-2">
                                 <div class="sywat-field-group">
