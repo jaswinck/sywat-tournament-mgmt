@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Actions Handler
  * Path: includes/registration/registration-actions.php
- * Description: Handles multi-archer phone intake with per-archer multi-line checkbox matrix support (archers[i][line_indices][], with backward-compatible single-line line_idx fallback), enforces that every named archer selects at least one shooting line (zero silent default-line fallbacks), expands multi-line entries in chronological tournament line order, resolves Member Directory DOB & history profiles via sywat_resolve_archer_intake_profile() without guessing divisions for unmatched shooters, evaluates round/pricing profiles, indexed First-Time/Lapsed Shooter promoter free-entry rules, and dynamic Household Family Caps (line or tournament scope), handles waitlist triage ('all' vs. 'remainder') with full line_indices[] preservation, acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and persists multi-archer/multi-line records in a single set-based batch inside a nested-safe InnoDB transaction with zero sywat_registrations_{slug} blob rewrites.
- * Compliance: Pure action layer — zero output at include time, zero inline style attributes, zero inline JS event handlers (delegated data-sywat-action attributes only), hoisted O(1) capacity & duplicate maps, per-tournament locking, set-based batch persistence, autoload = false on all option writes, omitted closing PHP tag.
+ * Description: Handles multi-archer phone intake with per-archer multi-line checkbox matrix support (archers[i][line_indices][], with backward-compatible single-line line_idx fallback), enforces that every named archer selects at least one shooting line (zero silent default-line fallbacks), expands multi-line entries in chronological tournament line order, resolves Member Directory DOB & history profiles via sywat_resolve_archer_intake_profile() without guessing divisions for unmatched shooters, evaluates round/pricing profiles, indexed First-Time/Lapsed Shooter promoter free-entry rules, and dynamic Household Family Caps (line or tournament scope), handles waitlist triage ('all' vs. 'remainder') with full line_indices[] preservation, acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), persists multi-archer/multi-line records in a single set-based batch inside a nested-safe InnoDB transaction with zero sywat_registrations_{slug} blob rewrites, and updates shooter phone caches strictly post-commit.
+ * Compliance: Pure action layer — zero output at include time, zero inline style attributes, zero inline JS event handlers (delegated data-sywat-action attributes only), hoisted O(1) capacity & duplicate maps, per-tournament locking, set-based batch persistence, post-commit option writes with autoload = false, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.4.0
+ * Version: 7.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -749,20 +749,6 @@ if ( ! function_exists( 'sywat_handle_register_shooter' ) ) {
                     }
                 }
 
-                if ( ! empty( $group_phone ) && ( $added_count + $waitlisted_count ) > 0 ) {
-                    $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
-                    if ( ! is_array( $phone_cache ) ) {
-                        $phone_cache = array();
-                    }
-                    foreach ( $valid_entries as $archer ) {
-                        if ( ! empty( $archer['name'] ) ) {
-                            $norm_name                 = strtolower( trim( $archer['name'] ) );
-                            $phone_cache[ $norm_name ] = $group_phone;
-                        }
-                    }
-                    update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
-                }
-
                 if ( $tx_started ) {
                     if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
                         sywat_reg_store_commit_transaction();
@@ -784,6 +770,21 @@ if ( ! function_exists( 'sywat_handle_register_shooter' ) ) {
             if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
                 sywat_reg_store_release_lock( $t_slug );
             }
+        }
+
+        // Post-commit phone cache write (strictly outside uncommitted InnoDB transaction & advisory lock)
+        if ( ! empty( $group_phone ) && ( $added_count + $waitlisted_count ) > 0 ) {
+            $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
+            if ( ! is_array( $phone_cache ) ) {
+                $phone_cache = array();
+            }
+            foreach ( $valid_entries as $archer ) {
+                if ( ! empty( $archer['name'] ) ) {
+                    $norm_name                 = strtolower( trim( $archer['name'] ) );
+                    $phone_cache[ $norm_name ] = $group_phone;
+                }
+            }
+            update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
         }
 
         $GLOBALS['sywat_last_added_count']   = $added_count;
