@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Views Renderer
  * Path: includes/registration/registration-views.php
- * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops) and desk tabs, excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized without view-layer option queries, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops) and URL-encoded sticky tournament carryover across desk tabs (preserving "&" in tournament titles), excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized without view-layer option queries, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
  * Compliance: Pure view/orchestration layer — zero output at include time, zero inline styles, zero inline JS event handlers (delegated data-sywat-action attributes), shop-scoped indexed InnoDB reads, single-pass O(R) line stats computation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -473,7 +473,7 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
             sywat_render_registration_scripts( $selected_tournament );
         }
 
-        $tab_query_args   = ! empty( $selected_tournament ) ? array( 'selected_tournament' => $selected_tournament ) : array();
+        $tab_query_args   = ! empty( $selected_tournament ) ? array( 'selected_tournament' => rawurlencode( $selected_tournament ) ) : array();
         $has_active_tourn = ( ! empty( $selected_tournament ) && isset( $tournaments[ $selected_tournament ] ) );
         ?>
 
@@ -565,7 +565,7 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
             // Dedicated Waitlist Management Modal (#sywat_waitlist_modal)
             if ( function_exists( 'sywat_maybe_render_waitlist_modal' ) ) {
                 $register_clean_url = add_query_arg(
-                    array( 'selected_tournament' => $selected_tournament ),
+                    array( 'selected_tournament' => rawurlencode( $selected_tournament ) ),
                     sywat_page_url( 'register' )
                 );
                 sywat_maybe_render_waitlist_modal(
