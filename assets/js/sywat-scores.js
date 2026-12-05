@@ -1,10 +1,10 @@
 /**
  * Client Script: Score Engine Interactivity & Isolated Real-Time Auto-Save
  * Path: assets/js/sywat-scores.js
- * Description: Instantaneous zero-reload shooting line (with per-tournament sessionStorage persistence), single-button Unentered / Show All score status (pinning active mid-entry rows so keyboard flow never jumps), and live search filtering; live Line Score Tracker counter & badge synchronization (counting scores, X counts, and incomplete round "INC" flags in real time); dynamic TFAA target URL switcher; range validation; stale-filtered local draft recovery; isolated per-archer serialized admin-ajax.php auto-save (on blur of modified rows, Enter key, INC toggle, and page hide) with version-based optimistic locking (expected_version forwarding, data-version sync, and HTTP 409 stale-write conflict alerting); isolated uncommitted-only Save Scores toolbar action; offline sync; inline locked-line validation on CSV export; automatic 4.5-second dismissal for all server-rendered and client-side success/error notices; and optimizer-safe delegated data-sywat-action listeners.
+ * Description: Instantaneous zero-reload shooting line (with per-tournament sessionStorage persistence), single-button Unentered / Show All score status (pinning active mid-entry rows so keyboard flow never jumps), and live search filtering; live Line Score Tracker counter & badge synchronization (counting scores, X counts, and incomplete round "INC" flags in real time); zero-backspace score & X-count focus ergonomics (auto-clearing default "0" on focus and restoring "0" on blank blur without spurious saves, while auto-selecting non-zero values for one-keystroke edits); dynamic TFAA target URL switcher; range validation; stale-filtered local draft recovery; isolated per-archer serialized admin-ajax.php auto-save (on blur of modified rows, Enter key, INC toggle, and page hide) with version-based optimistic locking (expected_version forwarding, data-version sync, and HTTP 409 stale-write conflict alerting); isolated uncommitted-only Save Scores toolbar action; offline sync; inline locked-line validation on CSV export; automatic 4.5-second dismissal for all server-rendered and client-side success/error notices; and optimizer-safe delegated data-sywat-action listeners.
  * Compliance: Pure vanilla JS — zero jQuery dependency, zero inline style mutations (uses .sywat-hidden / .sywat-btn-filter-active / .sywat-btn-secondary class toggling), zero document-level keydown listeners, delegated data-sywat-action handlers.
  * Author: SYWAT Archery
- * Version: 7.8.0
+ * Version: 7.8.1
  */
 
 document.addEventListener('DOMContentLoaded', function() {
@@ -36,6 +36,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const inFlightSaves      = new Set();
     const queuedSaves        = new Set();
     const draftRegIds        = new Set();
+    const justFocusedInputs  = new WeakSet();
 
     // Parse locked line state map for CSV export validation
     let lockedLinesMap = {};
@@ -623,7 +624,26 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
-    // 12. Dynamic Event Listeners for User Input, INC Checkbox Toggle, & Blur
+    // 12. Dynamic Event Listeners for Zero-Backspace Focus, User Input, INC Checkbox Toggle, & Blur
+    document.addEventListener('focusin', function(e) {
+        if (e.target && e.target.classList.contains('sywat-score-input') && !e.target.disabled) {
+            const rawVal = e.target.value.trim();
+            if (rawVal === '0') {
+                e.target.value = '';
+            } else if (rawVal !== '') {
+                justFocusedInputs.add(e.target);
+                e.target.select();
+            }
+        }
+    });
+
+    document.addEventListener('mouseup', function(e) {
+        if (e.target && e.target.classList.contains('sywat-score-input') && justFocusedInputs.has(e.target)) {
+            justFocusedInputs.delete(e.target);
+            e.preventDefault();
+        }
+    });
+
     document.addEventListener('input', function(e) {
         if (e.target && e.target.classList.contains('sywat-score-input') && !e.target.disabled) {
             const regId = e.target.getAttribute('data-id');
@@ -710,6 +730,10 @@ document.addEventListener('DOMContentLoaded', function() {
 
     document.addEventListener('focusout', function(e) {
         if (e.target && e.target.classList.contains('sywat-score-input') && !e.target.disabled) {
+            justFocusedInputs.delete(e.target);
+            if (e.target.value.trim() === '') {
+                e.target.value = '0';
+            }
             const regId = e.target.getAttribute('data-id');
             const row   = regId ? document.querySelector('.sywat-score-row[data-id="' + regId + '"]') : null;
             if (regId && row && isRowUncommitted(row)) {
