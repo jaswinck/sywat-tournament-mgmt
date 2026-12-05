@@ -2,14 +2,32 @@
 /**
  * Sub-Module: Waitlist Data Access, Capacity, FIFO Queue & Atomic Persistence Engine
  * Path: includes/waitlist/waitlist-data.php
- * Description: Pure data layer computing per-line/distance open capacities (both in-memory for views and atomic SQL-backed for locked writes), building FIFO-ordered family-clustered waitlist queues with split-family reconciliation metadata, and persisting single or batched registration records atomically through the {$wpdb->prefix}sywat_registrations InnoDB store.
+ * Description: Pure data layer computing per-line/distance open capacities (both in-memory for views and atomic SQL-backed for locked writes), resolving closed shooting lines (sywat_waitlist_get_closed_lines), building FIFO-ordered family-clustered waitlist queues with split-family reconciliation metadata, and persisting single or batched registration records atomically through the {$wpdb->prefix}sywat_registrations InnoDB store.
  * Compliance: Pure data engine — zero HTML echo, zero POST mutations, zero script/style output, zero DB/option calls inside loops, zero full-blob re-serialization, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
+}
+
+/**
+ * Retrieve the normalized list of closed shooting line keys/names for a tournament.
+ * Keeps option lookups isolated in the data layer so waitlist-views.php stays pure.
+ *
+ * @param string $tourn_name Active tournament name.
+ * @return array             Normalized list of closed line indices/names.
+ */
+if ( ! function_exists( 'sywat_waitlist_get_closed_lines' ) ) {
+    function sywat_waitlist_get_closed_lines( $tourn_name ) {
+        $t_slug = sanitize_title( (string) $tourn_name );
+        if ( $t_slug === '' ) {
+            return array();
+        }
+        $closed = get_option( 'sywat_closed_lines_' . $t_slug, array() );
+        return is_array( $closed ) ? array_map( 'trim', array_map( 'strval', $closed ) ) : array();
+    }
 }
 
 /**
