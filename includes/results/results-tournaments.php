@@ -5,7 +5,7 @@
  * Description: Pure presentation and quick-edit controller for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence and accurate stale_write optimistic concurrency checking (expected_version) for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
  * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, opt-out shielded script blocks, class-based visibility toggling, accurate array-based optimistic concurrency enforcement on operational Quick Edit writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.5
+ * Version: 7.3.6
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -908,8 +908,9 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                                 <select name="style" id="edit_modal_style" required>
                                     <?php foreach ( $quick_edit_styles as $style_label ) : ?>
                                         <option value="<?php echo esc_attr( $style_label ); ?>"><?php echo esc_html( $style_label ); ?></option>
-                                    </select>
-                                </div>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
 
                             <div class="sywat-form-grid-2">
                                 <div class="sywat-field-group">
