@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Data Layer
  * Path: includes/checkin/checkin-data.php
- * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Gates legacy option migrations behind a one-time completion flag, excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, scopes multi-shop tournament visibility via sywat_can_view_all_shops(), queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
+ * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, scopes multi-shop tournament visibility via sywat_can_view_all_shops(), pre-computes Volunteer Hub eligibility (is_hub_enabled) so views make zero option lookups, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, zero one-time install migrations (isolated in checkin-install.php), shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -40,48 +40,6 @@ if ( ! function_exists( 'sywat_desk_resolve_line_idx' ) ) {
             }
         }
         return isset( $reg['line_index'] ) ? (string) $reg['line_index'] : '0';
-    }
-}
-
-/**
- * Runs one-time legacy database migrations for registration option keys.
- * Gated behind an autoloaded completion flag so wp_options is not scanned on every page load.
- *
- * @return void
- */
-if ( ! function_exists( 'sywat_desk_run_migrations' ) ) {
-    function sywat_desk_run_migrations() {
-        if ( get_option( 'sywat_desk_migrations_v1_done' ) === '1' ) {
-            return;
-        }
-
-        global $wpdb;
-
-        $legacy_data = get_option( 'sywat_registrations' );
-        if ( is_array( $legacy_data ) && ! empty( $legacy_data ) ) {
-            foreach ( $legacy_data as $reg ) {
-                if ( isset( $reg['id'] ) && isset( $reg['tournament'] ) ) {
-                    $t_slug = sanitize_title( $reg['tournament'] );
-                    update_option( 'sywat_t_' . $t_slug . '_' . $reg['id'], $reg, false );
-                }
-            }
-            delete_option( 'sywat_registrations' );
-            delete_option( 'sywat_reg_index' );
-        }
-
-        $old_regs = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_reg_%'" );
-        if ( ! empty( $old_regs ) ) {
-            foreach ( $old_regs as $row ) {
-                $reg_data = maybe_unserialize( $row->option_value );
-                if ( is_array( $reg_data ) && isset( $reg_data['tournament'] ) && isset( $reg_data['id'] ) ) {
-                    $t_slug = sanitize_title( $reg_data['tournament'] );
-                    update_option( 'sywat_t_' . $t_slug . '_' . $reg_data['id'], $reg_data, false );
-                }
-                delete_option( $row->option_name );
-            }
-        }
-
-        update_option( 'sywat_desk_migrations_v1_done', '1', true );
     }
 }
 
@@ -183,7 +141,7 @@ if ( ! function_exists( 'sywat_desk_build_promo_rules_payload' ) ) {
 /**
  * Fetches and prepares raw Check-In Desk portal state datasets (zero presentation formatting).
  *
- * @return array Aggregated raw state array containing tournaments, lines, registrations, pricing profiles, division/style configs, and UTC server_timestamp.
+ * @return array Aggregated raw state array containing tournaments, lines, registrations, pricing profiles, division/style configs, hub flag, and UTC server_timestamp.
  */
 if ( ! function_exists( 'sywat_desk_get_data' ) ) {
     function sywat_desk_get_data() {
@@ -202,6 +160,11 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         if ( empty( $all_tournaments ) || ! is_array( $all_tournaments ) ) {
             $single_name     = get_option( 'sywat_current_tournament', 'CCR SYWAT Qualifier' );
             $all_tournaments = array( $single_name => get_option( 'sywat_line_config', array() ) );
+        }
+
+        $active_hubs = get_option( 'sywat_active_tournaments', array() );
+        if ( ! is_array( $active_hubs ) ) {
+            $active_hubs = array();
         }
 
         $requested_tourn   = isset( $_REQUEST['selected_tournament'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['selected_tournament'] ) ) : '';
@@ -300,8 +263,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
 
         // 3. Active Volunteer Hub tournament or global active tournament
         if ( empty( $selected_tournament ) ) {
-            $active_hubs = get_option( 'sywat_active_tournaments', array() );
-            if ( is_array( $active_hubs ) && ! empty( $active_hubs ) ) {
+            if ( ! empty( $active_hubs ) ) {
                 $hub_any = '';
                 foreach ( $sorted_keys as $k ) {
                     if ( in_array( $k, $active_hubs, true ) ) {
@@ -400,6 +362,14 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         $selected_t_data = ( ! empty( $selected_tournament ) && isset( $scoped_raw[ $selected_tournament ] ) )
             ? $scoped_raw[ $selected_tournament ]
             : ( isset( $all_tournaments[ $selected_tournament ] ) ? $all_tournaments[ $selected_tournament ] : array() );
+
+        $selected_t_shop_id = 'shop_ccr';
+        if ( is_array( $selected_t_data ) && ! empty( $selected_t_data['shop_id'] ) ) {
+            $selected_t_shop_id = $selected_t_data['shop_id'];
+        } elseif ( function_exists( 'sywat_get_tournament_shop_id' ) ) {
+            $selected_t_shop_id = sywat_get_tournament_shop_id( $selected_t_data );
+        }
+        $is_hub_enabled = ( $selected_t_shop_id === 'shop_ccr' ) && in_array( $selected_tournament, $active_hubs, true );
 
         $lines = isset( $tournaments[ $selected_tournament ] ) && is_array( $tournaments[ $selected_tournament ] ) ? $tournaments[ $selected_tournament ] : array();
         if ( ! empty( $lines ) && function_exists( 'sywat_compare_tournament_lines' ) ) {
@@ -709,6 +679,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         return array(
             'server_timestamp'          => gmdate( 'Y-m-d H:i:s' ),
             'is_admin'                  => $is_admin,
+            'is_hub_enabled'            => $is_hub_enabled,
             'user_shop_id'              => $user_shop_id,
             'tournaments'               => $tournaments,
             'tournaments_full'          => $scoped_raw,
