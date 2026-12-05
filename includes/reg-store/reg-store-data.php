@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Atomic Registration Store — Pure Runtime Data Layer
  * Path: includes/reg-store/reg-store-data.php
- * Description: Pure InnoDB query, lock, and transaction engine for {$wpdb->prefix}sywat_registrations. Coordinates Check-In, Registration, Waitlist, Roster, Score Entry, Historical Migration, and Tournament Lifecycle via re-entrant per-tournament MySQL locks, nested-safe SAVEPOINT transactions with deferred post-commit option flushing, SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write rejection), shop-scoped SQL queries (supporting both string shop_id and options-array callers), single- and two-argument record lookup/deletion overloads, DRY set-based batch upserts and soft-deletes, atomic tournament rename/purge handlers, atomic SQL seat counting, and 2-second-lookback UTC delta sync queries.
+ * Description: Pure InnoDB query, lock, and transaction engine for {$wpdb->prefix}sywat_registrations. Coordinates Check-In, Registration, Waitlist, Roster, Score Entry, Historical Migration, and Tournament Lifecycle via re-entrant per-tournament MySQL locks, nested-safe SAVEPOINT transactions with deferred post-commit option flushing, SELECT ... FOR UPDATE row isolation, version-based optimistic locking (stale-write rejection), shop-scoped SQL queries (supporting both string shop_id and options-array callers), single- and two-argument record lookup/deletion overloads (supporting both ($reg_ids, $tourn_name) and ($tourn_name, $reg_ids) batch deletion argument orders), DRY set-based batch upserts and soft-deletes, atomic tournament rename/purge handlers, atomic SQL seat counting, and 2-second-lookback UTC delta sync queries.
  * Compliance: Pure data layer — zero HTML/CSS/JS output, zero dbDelta() DDL definitions, zero pure helper definitions, zero single-row SQL/option calls inside batch loops, zero non-SQL side-effects before outermost COMMIT, zero full-blob re-serialization, zero wp_cache_flush(), autoload = false on all dynamic options, zero output at file-include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.1
+ * Version: 1.1.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -1275,13 +1275,22 @@ if ( ! function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
      * Atomically soft-delete multiple registration records (is_deleted = 1, version = version + 1,
      * updated_at = UTC now) using chunked set-based SQL under per-tournament lock(s) and a nested-safe
      * transaction, queuing legacy option cleanup strictly for outermost COMMIT.
+     * Supports both ($reg_ids, $tourn_name) and ($tourn_name, $reg_ids) argument orders.
      *
-     * @param array  $reg_ids    List of registration ID strings to soft-delete.
-     * @param string $tourn_name Optional tournament display name/slug scope.
-     * @return array             Result ('success', 'deleted', 'message').
+     * @param array|string $reg_ids_or_tourn List of registration IDs (or tournament display name/slug).
+     * @param string|array $tourn_or_reg_ids Tournament display name/slug (or list of registration IDs).
+     * @return array                         Result ('success', 'deleted', 'message').
      */
-    function sywat_reg_store_delete_records_batch( $reg_ids, $tourn_name = '' ) {
+    function sywat_reg_store_delete_records_batch( $reg_ids_or_tourn, $tourn_or_reg_ids = '' ) {
         global $wpdb;
+
+        if ( is_string( $reg_ids_or_tourn ) && is_array( $tourn_or_reg_ids ) ) {
+            $tourn_name = $reg_ids_or_tourn;
+            $reg_ids    = $tourn_or_reg_ids;
+        } else {
+            $reg_ids    = $reg_ids_or_tourn;
+            $tourn_name = is_string( $tourn_or_reg_ids ) ? $tourn_or_reg_ids : '';
+        }
 
         if ( ! is_array( $reg_ids ) || empty( $reg_ids ) ) {
             return array(
