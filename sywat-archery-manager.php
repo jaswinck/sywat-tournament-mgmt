@@ -3,7 +3,7 @@
  * Plugin Name: SYWAT Archery Manager
  * Plugin URI:  https://ccrstaffshooters.com
  * Description: Unified portal for tournament management, check-in desk, score entry, season tracking, and historical results lookup.
- * Version:     7.9.0
+ * Version:     7.9.1
  * Author:      SYWAT Archery
  * Text Domain: sywat-archery
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Define Plugin Constants
 define( 'SYWAT_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SYWAT_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
-define( 'SYWAT_PLUGIN_VERSION', '7.9.0' );
+define( 'SYWAT_PLUGIN_VERSION', '7.9.1' );
 
 // Toggleable Historical TFAA Importer Module (set to false once historical migration is complete)
 if ( ! defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) ) {
@@ -57,6 +57,7 @@ require_once SYWAT_PLUGIN_DIR . 'includes/shooting-styles/class-sywat-shooting-s
 if ( file_exists( SYWAT_PLUGIN_DIR . 'includes/pricing/class-sywat-pricing.php' ) ) {
     require_once SYWAT_PLUGIN_DIR . 'includes/pricing/class-sywat-pricing.php';               // Dynamic Pricing, Round Formats & Promoter Engine ([sywat_pricing])
 }
+require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-archer-identity-data.php';           // Unified Archer Identity Cache Reader
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-archer-identity-helpers.php';        // Unified Archer Identity & Historical Profile Resolution Engine
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-spreadsheet-helpers.php';            // Native .xlsx Template Builder & Spreadsheet Parser Helpers
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-tfaa-sync.php';
