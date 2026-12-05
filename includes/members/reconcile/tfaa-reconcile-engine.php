@@ -3,9 +3,9 @@
  * POC Sub-Module: TFAA Gender & Pro Status Reconciliation Engine
  * Path: includes/members/reconcile/tfaa-reconcile-engine.php
  * Description: Enterprise-scalable, transaction-batched POC utility comparing synced TFAA shooter records (sywat_shooter_genders_cache and active registration records from the indexed {$wpdb->prefix}sywat_registrations InnoDB store with legacy wp_options fallback) against the unified Member Directory (Primary Heads, Household Dependents, and Unassigned Pool) to backfill missing gender/pro attributes and surface unmatched TFAA names with server-side pagination. Gated by the dedicated sywat_can_import_reset_members() Roles Manager capability.
- * Compliance: Zero HTML layout templates, zero O(N^2) loops, indexed InnoDB store reads, scalar ID verification in batch writes, explicit MySQL transaction batching with cache suspension, omitted closing PHP tag. Self-contained for clean removal post-POC.
+ * Compliance: Zero HTML layout templates, zero O(N^2) loops, indexed InnoDB store reads, scalar ID verification in batch writes, explicit MySQL transaction batching with post-commit option writes and cache suspension, omitted closing PHP tag. Self-contained for clean removal post-POC.
  * Author: SYWAT Archery
- * Version: 1.2.1
+ * Version: 1.2.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -599,13 +599,6 @@ if ( ! function_exists( 'sywat_handle_tfaa_reconcile_post' ) ) {
                 }
             }
 
-            if ( $ignored_changed ) {
-                update_option( 'sywat_ignored_tfaa_names', $ignored_names, false );
-            }
-            if ( $pool_dirty ) {
-                update_option( 'sywat_unassigned_archers', $unassigned_pool, false );
-            }
-
             $wpdb->query( 'COMMIT' );
         } catch ( Throwable $e ) {
             $wpdb->query( 'ROLLBACK' );
@@ -615,6 +608,15 @@ if ( ! function_exists( 'sywat_handle_tfaa_reconcile_post' ) ) {
         }
 
         wp_suspend_cache_invalidation( false );
+
+        // Post-commit option writes (strictly outside uncommitted InnoDB transaction)
+        if ( $ignored_changed ) {
+            update_option( 'sywat_ignored_tfaa_names', $ignored_names, false );
+        }
+        if ( $pool_dirty ) {
+            update_option( 'sywat_unassigned_archers', $unassigned_pool, false );
+        }
+
         wp_cache_flush();
 
         return sprintf(
