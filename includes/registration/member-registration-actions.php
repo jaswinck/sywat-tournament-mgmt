@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member Self-Registration POST Action Processor
  * Path: includes/registration/member-registration-actions.php
- * Description: Nonce-verified POST submission handler for the Member Online Registration portal ([sywat_member_register]). Supports per-archer multi-line selections (mixed single-line and multi-line registrations across household members), validates open-tournament status, line locks, and household ownership; acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock) so concurrent submissions cannot double-book slots; prevents per-line duplicate entries; books open slots as Pre-Reg (balance due at check-in) or automatically places overflow entries on Waitlist ($0.00 due); evaluates indexed First-Time/Lapsed Shooter promos and per-line Household Family Caps; and persists household records in a single set-based batch inside a nested-safe InnoDB transaction with zero sywat_registrations_{slug} blob rewrites.
- * Compliance: Pure action layer — zero HTML output at include time, zero inline styles, per-tournament locking, set-based batch persistence, autoload = false on all option writes, omitted closing PHP tag.
+ * Description: Nonce-verified POST submission handler for the Member Online Registration portal ([sywat_member_register]). Supports per-archer multi-line selections (mixed single-line and multi-line registrations across household members), validates open-tournament status, line locks, and household ownership; acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock) so concurrent submissions cannot double-book slots; prevents per-line duplicate entries; books open slots as Pre-Reg (balance due at check-in) or automatically places overflow entries on Waitlist ($0.00 due); evaluates indexed First-Time/Lapsed Shooter promos and per-line Household Family Caps; persists household records in a single set-based batch inside a nested-safe InnoDB transaction with zero sywat_registrations_{slug} blob rewrites; and updates shooter phone caches strictly post-commit.
+ * Compliance: Pure action layer — zero HTML output at include time, zero inline styles, per-tournament locking, set-based batch persistence, post-commit option writes with autoload = false, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -208,6 +208,8 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
                 return $result;
             }
         }
+
+        $should_update_phone_cache = false;
 
         try {
             $registrations = function_exists( 'sywat_member_reg_get_tournament_registrations' )
@@ -536,17 +538,6 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
                         }
                     }
 
-                    if ( $contact_phone !== '' && ! empty( $touched_archers ) ) {
-                        $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
-                        if ( ! is_array( $phone_cache ) ) {
-                            $phone_cache = array();
-                        }
-                        foreach ( array_keys( $touched_archers ) as $norm_name ) {
-                            $phone_cache[ $norm_name ] = $contact_phone;
-                        }
-                        update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
-                    }
-
                     if ( $tx_started ) {
                         if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
                             sywat_reg_store_commit_transaction();
@@ -554,6 +545,8 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
                             $wpdb->query( 'COMMIT' );
                         }
                     }
+
+                    $should_update_phone_cache = ( $contact_phone !== '' && ! empty( $touched_archers ) );
                 } catch ( \Throwable $e ) {
                     if ( $tx_started ) {
                         if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
@@ -569,6 +562,18 @@ if ( ! function_exists( 'sywat_member_reg_handle_submission' ) ) {
             if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
                 sywat_reg_store_release_lock( $t_slug );
             }
+        }
+
+        // Post-commit phone cache write (strictly outside uncommitted InnoDB transaction & advisory lock)
+        if ( $should_update_phone_cache ) {
+            $phone_cache = get_option( 'sywat_shooter_phones_cache', array() );
+            if ( ! is_array( $phone_cache ) ) {
+                $phone_cache = array();
+            }
+            foreach ( array_keys( $touched_archers ) as $norm_name ) {
+                $phone_cache[ $norm_name ] = $contact_phone;
+            }
+            update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
         }
 
         if ( empty( $result['registered'] ) && empty( $result['waitlisted'] ) ) {
