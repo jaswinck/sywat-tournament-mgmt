@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Data Access & Aggregation Engine
  * Path: includes/results/results-data.php
- * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (including 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
+ * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.4.0
+ * Version: 1.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -158,11 +158,12 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
 }
 
 /**
- * Fetch all registered score records for a given tournament from the indexed InnoDB store
- * (with legacy wp_options fallback), normalizing division and style labels via O(1) lookup maps,
+ * Fetch participating/scored records for a given tournament from the indexed InnoDB store
+ * (with legacy wp_options fallback), excluding Cancelled, Waitlist, No-Show, and un-checked-in
+ * zero-score pre-registrations, normalizing division and style labels via O(1) lookup maps,
  * stripping legacy TFAA class codes from imported names, and preserving registration 'type'
  * (e.g., 'Guest'), 'is_inc', Inside-Out ('io_count' / 'has_io'), and multi-day round score
- * breakdowns (r1/r2/r3). Defaults blank/unset score fields to 0 so every roster entry is included.
+ * breakdowns (r1/r2/r3).
  *
  * @param string $t_name Tournament title.
  * @return array         Normalized list of score entries for the tournament.
@@ -203,55 +204,78 @@ if ( ! function_exists( 'sywat_get_tournament_scores' ) ) {
         }
 
         foreach ( $records as $reg ) {
-            if ( is_array( $reg ) ) {
-                $score_val  = ( isset( $reg['score'] ) && $reg['score'] !== '' && $reg['score'] !== null ) ? intval( $reg['score'] ) : 0;
-                $x_val      = ( isset( $reg['x_count'] ) && $reg['x_count'] !== '' && $reg['x_count'] !== null ) ? intval( $reg['x_count'] ) : 0;
-                $io_val     = ( isset( $reg['io_count'] ) && $reg['io_count'] !== '' && $reg['io_count'] !== null ) ? max( 0, intval( $reg['io_count'] ) ) : 0;
-                $has_io     = ( ! empty( $reg['has_io'] ) || $io_val > 0 ) ? 1 : 0;
-                $round_days = isset( $reg['round_days'] ) ? max( 1, intval( $reg['round_days'] ) ) : 1;
-                $r1_score   = isset( $reg['r1_score'] ) ? intval( $reg['r1_score'] ) : $score_val;
-                $r1_xs      = isset( $reg['r1_xs'] ) ? intval( $reg['r1_xs'] ) : $x_val;
-                $r2_score   = isset( $reg['r2_score'] ) ? intval( $reg['r2_score'] ) : 0;
-                $r2_xs      = isset( $reg['r2_xs'] ) ? intval( $reg['r2_xs'] ) : 0;
-                $r3_score   = isset( $reg['r3_score'] ) ? intval( $reg['r3_score'] ) : 0;
-                $r3_xs      = isset( $reg['r3_xs'] ) ? intval( $reg['r3_xs'] ) : 0;
-
-                $raw_div  = isset( $reg['division'] ) && trim( (string) $reg['division'] ) !== '' ? trim( (string) $reg['division'] ) : 'Adult (18 - 49)';
-                $div_rec  = $has_div_res ? sywat_results_resolve_division_record( $raw_div ) : null;
-                $norm_div = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : $raw_div;
-
-                $raw_style  = isset( $reg['style'] ) && trim( (string) $reg['style'] ) !== '' ? trim( (string) $reg['style'] ) : 'FS – Freestyle';
-                $style_rec  = $has_style_res ? sywat_results_resolve_style_record( $raw_style ) : null;
-                $norm_style = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : $raw_style;
-
-                $raw_name = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : 'Archer';
-                if ( $has_clean_name && $raw_name !== '' ) {
-                    $raw_name = sywat_results_clean_archer_name( $raw_name );
-                }
-
-                $scores[] = array(
-                    'id'         => isset( $reg['id'] ) ? $reg['id'] : '',
-                    'name'       => $raw_name,
-                    'tfaa_id'    => isset( $reg['tfaa_id'] ) ? trim( (string) $reg['tfaa_id'] ) : '',
-                    'type'       => isset( $reg['type'] ) ? trim( (string) $reg['type'] ) : '',
-                    'division'   => $norm_div,
-                    'gender'     => isset( $reg['gender'] ) ? $reg['gender'] : 'Male',
-                    'style'      => $norm_style,
-                    'round_days' => $round_days,
-                    'r1_score'   => $r1_score,
-                    'r1_xs'      => $r1_xs,
-                    'r2_score'   => $r2_score,
-                    'r2_xs'      => $r2_xs,
-                    'r3_score'   => $r3_score,
-                    'r3_xs'      => $r3_xs,
-                    'score'      => $score_val,
-                    'x_count'    => $x_val,
-                    'io_count'   => $io_val,
-                    'has_io'     => $has_io,
-                    'is_inc'     => ! empty( $reg['is_inc'] ) ? 1 : 0,
-                    'tournament' => $t_name,
-                );
+            if ( ! is_array( $reg ) ) {
+                continue;
             }
+
+            $status_val = isset( $reg['status'] ) ? trim( (string) $reg['status'] ) : '';
+            if ( strcasecmp( $status_val, 'Cancelled' ) === 0 || strcasecmp( $status_val, 'Waitlist' ) === 0 ) {
+                continue;
+            }
+
+            $raw_div_check   = isset( $reg['division'] ) ? trim( (string) $reg['division'] ) : '';
+            $raw_style_check = isset( $reg['style'] ) ? trim( (string) $reg['style'] ) : '';
+            $raw_type_check  = isset( $reg['type'] ) ? trim( (string) $reg['type'] ) : '';
+
+            if ( strcasecmp( $raw_div_check, 'No Show' ) === 0 || strcasecmp( $raw_style_check, 'No Show' ) === 0 || strcasecmp( $raw_type_check, 'No Show' ) === 0 ) {
+                continue;
+            }
+
+            $score_val = ( isset( $reg['score'] ) && $reg['score'] !== '' && $reg['score'] !== null ) ? intval( $reg['score'] ) : 0;
+            $x_val     = ( isset( $reg['x_count'] ) && $reg['x_count'] !== '' && $reg['x_count'] !== null ) ? intval( $reg['x_count'] ) : 0;
+            $is_inc    = ! empty( $reg['is_inc'] ) ? 1 : 0;
+
+            // Exclude un-checked-in pre-registrations with zero recorded score (No-Shows)
+            if ( empty( $reg['checked_in'] ) && $score_val <= 0 && $x_val <= 0 && ! $is_inc ) {
+                continue;
+            }
+
+            $io_val     = ( isset( $reg['io_count'] ) && $reg['io_count'] !== '' && $reg['io_count'] !== null ) ? max( 0, intval( $reg['io_count'] ) ) : 0;
+            $has_io     = ( ! empty( $reg['has_io'] ) || $io_val > 0 ) ? 1 : 0;
+            $round_days = isset( $reg['round_days'] ) ? max( 1, intval( $reg['round_days'] ) ) : 1;
+            $r1_score   = isset( $reg['r1_score'] ) ? intval( $reg['r1_score'] ) : $score_val;
+            $r1_xs      = isset( $reg['r1_xs'] ) ? intval( $reg['r1_xs'] ) : $x_val;
+            $r2_score   = isset( $reg['r2_score'] ) ? intval( $reg['r2_score'] ) : 0;
+            $r2_xs      = isset( $reg['r2_xs'] ) ? intval( $reg['r2_xs'] ) : 0;
+            $r3_score   = isset( $reg['r3_score'] ) ? intval( $reg['r3_score'] ) : 0;
+            $r3_xs      = isset( $reg['r3_xs'] ) ? intval( $reg['r3_xs'] ) : 0;
+
+            $raw_div  = $raw_div_check !== '' ? $raw_div_check : 'Adult (18 - 49)';
+            $div_rec  = $has_div_res ? sywat_results_resolve_division_record( $raw_div ) : null;
+            $norm_div = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : $raw_div;
+
+            $raw_style  = $raw_style_check !== '' ? $raw_style_check : 'FS – Freestyle';
+            $style_rec  = $has_style_res ? sywat_results_resolve_style_record( $raw_style ) : null;
+            $norm_style = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : $raw_style;
+
+            $raw_name = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : 'Archer';
+            if ( $has_clean_name && $raw_name !== '' ) {
+                $raw_name = sywat_results_clean_archer_name( $raw_name );
+            }
+
+            $scores[] = array(
+                'id'          => isset( $reg['id'] ) ? $reg['id'] : '',
+                'row_version' => isset( $reg['version'] ) ? max( 0, intval( $reg['version'] ) ) : 0,
+                'name'        => $raw_name,
+                'tfaa_id'     => isset( $reg['tfaa_id'] ) ? trim( (string) $reg['tfaa_id'] ) : '',
+                'type'        => $raw_type_check,
+                'division'    => $norm_div,
+                'gender'      => isset( $reg['gender'] ) ? $reg['gender'] : 'Male',
+                'style'       => $norm_style,
+                'round_days'  => $round_days,
+                'r1_score'    => $r1_score,
+                'r1_xs'       => $r1_xs,
+                'r2_score'    => $r2_score,
+                'r2_xs'       => $r2_xs,
+                'r3_score'    => $r3_score,
+                'r3_xs'       => $r3_xs,
+                'score'       => $score_val,
+                'x_count'     => $x_val,
+                'io_count'    => $io_val,
+                'has_io'      => $has_io,
+                'is_inc'      => $is_inc,
+                'tournament'  => $t_name,
+            );
         }
 
         return $scores;
