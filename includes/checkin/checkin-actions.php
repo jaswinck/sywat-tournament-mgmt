@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Actions Handler
  * Path: includes/checkin/checkin-actions.php
- * Description: Handles Check-In Desk synchronous POST actions and exposes shared, transaction-safe check-in / undo-check-in processors (sywat_desk_process_checkin_submission and sywat_desk_process_undo_checkin_submission) for both traditional POST fallback and the admin-ajax.php JSON endpoint. Preserves explicit manual Balance Due ($) overrides in save_edit without being overwritten by household cap recalculation while propagating $0.00 balance clearances across linked household/booking members. Includes dedicated Waitlist Modal delegation (promote, multi-select move, remove) with live tourn_registrations sync, line closure/reopening (preserving waitlisted records), walk-in registration with round/pricing profile selection, indexed First-Time/Lapsed Shooter promoter evaluation, server-side canonical name enforcement (Member DB + 18-month TFAA history) while preserving intentional capitalization edits (e.g., "McBride"), First+Last same-line duplicate lockout, database-driven style/division rule enforcement and dynamic Household Family Cap evaluation (line or tournament scope), household-wide check-in and edit balance verification/clearance inside atomic MySQL transactions, and archer edits/deletions with Family Cap reconciliation.
- * Compliance: Pure action layer — zero HTML echo at include time, zero script/style tags, zero cross-shop global option writes, zero full-blob re-serialization, set-based batch persistence, optimistic locking (expected_version), DRY shared POST/AJAX processors, omitted closing PHP tag.
+ * Description: Handles Check-In Desk synchronous POST actions and exposes shared, transaction-safe check-in / undo-check-in processors (sywat_desk_process_checkin_submission and sywat_desk_process_undo_checkin_submission) for both traditional POST fallback and the admin-ajax.php JSON endpoint. Routes save_edit and delete_archer lookups through sywat_reg_store_get_record() first (with legacy wp_options and in-memory fallbacks), wraps save_edit + linked household balance clearance / Family Cap reconciliation inside an atomic per-tournament locked InnoDB transaction with optimistic concurrency (expected_version), preserves explicit manual Balance Due ($) overrides without being overwritten by household cap recalculation while propagating $0.00 balance clearances across linked household/booking members, and delegates Waitlist Modal actions, line closure/reopening, and walk-in registrations cleanly.
+ * Compliance: Pure action layer — zero HTML echo at include time, zero script/style tags, zero cross-shop global option writes, zero full-blob re-serialization, set-based batch persistence, post-commit side-effects, optimistic locking (expected_version), DRY shared POST/AJAX processors, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -628,7 +628,6 @@ if ( ! function_exists( 'sywat_desk_process_checkin_submission' ) ) {
             } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
                 sywat_waitlist_persist_record( $reg, $registrations );
             } else {
-                update_option( $opt_key, $reg, false );
                 foreach ( $registrations as &$r ) {
                     if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
                         $r = $reg;
@@ -668,6 +667,10 @@ if ( ! function_exists( 'sywat_desk_process_checkin_submission' ) ) {
             if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
                 sywat_reg_store_release_lock( $active_t_slug );
             }
+        }
+
+        if ( ! function_exists( 'sywat_reg_store_upsert_record' ) && ! function_exists( 'sywat_waitlist_persist_record' ) ) {
+            update_option( $opt_key, $reg, false );
         }
 
         sywat_desk_sync_tourn_registrations( $data );
@@ -815,6 +818,8 @@ if ( ! function_exists( 'sywat_desk_process_undo_checkin_submission' ) ) {
  */
 if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
     function sywat_desk_handle_actions( &$data ) {
+        global $wpdb;
+
         if ( $_SERVER['REQUEST_METHOD'] !== 'POST' ) {
             return '';
         }
@@ -1256,11 +1261,29 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
 
         // Save Edit (Preserves explicit manual Balance Due overrides while propagating $0.00 group clearances and Family Cap changes)
         if ( $action === 'save_edit' ) {
-            $target_id = sanitize_text_field( wp_unslash( $_POST['reg_id'] ) );
-            $opt_key   = 'sywat_t_' . $active_t_slug . '_' . $target_id;
-            $reg       = get_option( $opt_key );
+            $target_id = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+            if ( $target_id === '' ) {
+                return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Failed:</strong> Missing registration identifier.</div>';
+            }
 
-            if ( $reg ) {
+            $opt_key = 'sywat_t_' . $active_t_slug . '_' . $target_id;
+            $reg     = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+                : get_option( $opt_key );
+
+            if ( ! is_array( $reg ) ) {
+                $reg = get_option( $opt_key );
+            }
+            if ( ! is_array( $reg ) && is_array( $registrations ) ) {
+                foreach ( $registrations as $candidate ) {
+                    if ( is_array( $candidate ) && isset( $candidate['id'] ) && (string) $candidate['id'] === $target_id ) {
+                        $reg = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            if ( is_array( $reg ) ) {
                 $orig_name       = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : '';
                 $raw_edit_name   = trim( preg_replace( '/[[:space:]]+/', ' ', sanitize_text_field( wp_unslash( $_POST['edit_name'] ) ) ) );
                 $clean_edit_name = sywat_desk_normalize_comma_name( $raw_edit_name );
@@ -1313,6 +1336,8 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                 $manual_due_adjusted = ( abs( $submitted_due - $orig_due ) >= 0.01 );
                 $div_changed         = ( strcasecmp( $orig_div, $division ) !== 0 || $orig_round !== $round_slug );
 
+                $reg['id']              = $target_id;
+                $reg['tournament']      = $selected_tournament;
                 $reg['name']            = $edit_name;
                 $reg['line_index']      = $line_idx;
                 $reg['line_name']       = $line_name;
@@ -1368,38 +1393,102 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                     $reg['amount_paid'] = max( 0.00, round( floatval( $reg['amount_paid'] ) - $added_due, 2 ) );
                 }
 
-                if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                    sywat_waitlist_persist_record( $reg, $registrations );
-                } else {
-                    update_option( $opt_key, $reg, false );
-                    foreach ( $registrations as &$r ) {
-                        if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
-                            $r = $reg;
-                        }
-                    }
-                    unset( $r );
+                $expected_version = ( isset( $_POST['expected_version'] ) && $_POST['expected_version'] !== '' )
+                    ? intval( wp_unslash( $_POST['expected_version'] ) )
+                    : null;
+                $lock_acquired    = function_exists( 'sywat_reg_store_acquire_lock' )
+                    ? sywat_reg_store_acquire_lock( $active_t_slug, 5 )
+                    : false;
+
+                if ( function_exists( 'sywat_reg_store_acquire_lock' ) && ! $lock_acquired ) {
+                    return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Busy:</strong> Another staff member is saving right now — please try again in a moment.</div>';
                 }
 
-                // Propagate $0.00 Paid clearance across linked household/booking members, or reconcile Family Cap on group/rate changes
-                $new_fam_id         = ! empty( $reg['family_id'] ) ? trim( (string) $reg['family_id'] ) : '';
-                $group_rule_changed = ( $new_fam_id !== $orig_fam_id || (string) $line_idx !== (string) $orig_line || strcasecmp( $orig_paid, $reg['paid'] ) !== 0 );
+                if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                    sywat_reg_store_begin_transaction();
+                } else {
+                    $wpdb->query( 'START TRANSACTION' );
+                }
 
-                if ( $cleared_to_zero ) {
-                    sywat_desk_clear_linked_group_balances(
-                        $reg,
-                        $registrations,
-                        $selected_tournament,
-                        $active_t_slug,
-                        $lines,
-                        $use_tourn_wide_cap
-                    );
-                } elseif ( ! $manual_due_adjusted && $group_rule_changed && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
-                    if ( $orig_fam_id !== '' ) {
-                        sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $orig_line, $orig_fam_id, $registrations, $lines );
+                try {
+                    if ( function_exists( 'sywat_reg_store_upsert_record' ) ) {
+                        $upsert_args = array();
+                        if ( null !== $expected_version && $expected_version > 0 ) {
+                            $upsert_args['expected_version'] = $expected_version;
+                        }
+                        $save_res = sywat_reg_store_upsert_record( $reg, $upsert_args );
+                        if ( empty( $save_res['success'] ) ) {
+                            if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                                sywat_reg_store_rollback_transaction();
+                            } else {
+                                $wpdb->query( 'ROLLBACK' );
+                            }
+                            $err_msg = ! empty( $save_res['message'] ) ? (string) $save_res['message'] : 'Unable to save registration edit.';
+                            return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Blocked:</strong> ' . esc_html( $err_msg ) . '</div>';
+                        }
+                        if ( ! empty( $save_res['record'] ) && is_array( $save_res['record'] ) ) {
+                            $reg = $save_res['record'];
+                        }
+                        foreach ( $registrations as &$r ) {
+                            if ( isset( $r['id'] ) && (string) $r['id'] === $target_id ) {
+                                $r = $reg;
+                                break;
+                            }
+                        }
+                        unset( $r );
+                    } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+                        sywat_waitlist_persist_record( $reg, $registrations );
+                    } else {
+                        foreach ( $registrations as &$r ) {
+                            if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
+                                $r = $reg;
+                            }
+                        }
+                        unset( $r );
                     }
-                    if ( $new_fam_id !== '' && ( $new_fam_id !== $orig_fam_id || $line_idx !== $orig_line ) ) {
-                        sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $line_idx, $new_fam_id, $registrations, $lines );
+
+                    // Propagate $0.00 Paid clearance across linked household/booking members, or reconcile Family Cap on group/rate changes
+                    $new_fam_id         = ! empty( $reg['family_id'] ) ? trim( (string) $reg['family_id'] ) : '';
+                    $group_rule_changed = ( $new_fam_id !== $orig_fam_id || (string) $line_idx !== (string) $orig_line || strcasecmp( $orig_paid, $reg['paid'] ) !== 0 );
+
+                    if ( $cleared_to_zero ) {
+                        sywat_desk_clear_linked_group_balances(
+                            $reg,
+                            $registrations,
+                            $selected_tournament,
+                            $active_t_slug,
+                            $lines,
+                            $use_tourn_wide_cap
+                        );
+                    } elseif ( ! $manual_due_adjusted && $group_rule_changed && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
+                        if ( $orig_fam_id !== '' ) {
+                            sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $orig_line, $orig_fam_id, $registrations, $lines );
+                        }
+                        if ( $new_fam_id !== '' && ( $new_fam_id !== $orig_fam_id || $line_idx !== $orig_line ) ) {
+                            sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $line_idx, $new_fam_id, $registrations, $lines );
+                        }
                     }
+
+                    if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                        sywat_reg_store_commit_transaction();
+                    } else {
+                        $wpdb->query( 'COMMIT' );
+                    }
+                } catch ( \Throwable $e ) {
+                    if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                        sywat_reg_store_rollback_transaction();
+                    } else {
+                        $wpdb->query( 'ROLLBACK' );
+                    }
+                    throw $e;
+                } finally {
+                    if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                        sywat_reg_store_release_lock( $active_t_slug );
+                    }
+                }
+
+                if ( ! function_exists( 'sywat_reg_store_upsert_record' ) && ! function_exists( 'sywat_waitlist_persist_record' ) ) {
+                    update_option( $opt_key, $reg, false );
                 }
 
                 sywat_desk_sync_tourn_registrations( $data );
@@ -1409,8 +1498,18 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
 
         // Delete Archer (With dynamic Household Family Cap reconciliation)
         if ( $action === 'delete_archer' ) {
-            $target_id  = sanitize_text_field( wp_unslash( $_POST['reg_id'] ) );
-            $target_reg = get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+            $target_id = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+            if ( $target_id === '' ) {
+                return '';
+            }
+
+            $target_reg = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+                : get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+
+            if ( ! is_array( $target_reg ) ) {
+                $target_reg = get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+            }
 
             if ( ! is_array( $target_reg ) && is_array( $registrations ) ) {
                 foreach ( $registrations as $candidate ) {
