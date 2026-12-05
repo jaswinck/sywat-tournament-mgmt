@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Shop & Club Action Processing & CRUD Logic
  * Path: includes/shops/shops-actions.php
- * Description: Processes Shop & Club CRUD actions, public online registration defaults (On/Off + 15-day lead time), CSV/XLSX dry-run imports, and staff linking with scoped Shop Manager self-service permissions. Normalizes and chronologically sorts shop shooting line templates on save.
- * Compliance: Zero HTML output at include time, pure POST action handlers, omitted closing PHP tag.
+ * Description: Processes Shop & Club CRUD actions, public online registration defaults (On/Off + 15-day lead time), CSV/XLSX dry-run imports, and staff linking with scoped Shop Manager self-service permissions. Normalizes and chronologically sorts shop shooting line templates on save. Enforces autoload = false on statewide shops option writes.
+ * Compliance: Zero HTML output at include time, pure POST action handlers, explicit autoload = false on option writes, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 5.4.0
+ * Version: 5.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -162,7 +162,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 }
 
                 $sort_shops( $shops );
-                update_option( 'sywat_shops_list', $shops );
+                update_option( 'sywat_shops_list', $shops, false );
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully updated details for <strong>' . esc_html( $shops[$shop_id]['name'] ) . '</strong>.</div>';
             }
         }
@@ -227,7 +227,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             );
 
             $sort_shops( $shops );
-            update_option( 'sywat_shops_list', $shops );
+            update_option( 'sywat_shops_list', $shops, false );
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully created location <strong>' . esc_html( $shop_name ) . '</strong>.</div>';
         }
 
@@ -537,7 +537,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             }
 
             $sort_shops( $shops );
-            update_option( 'sywat_shops_list', $shops );
+            update_option( 'sywat_shops_list', $shops, false );
             delete_transient( 'sywat_shop_import_preview_' . $user_id );
 
             $msg = "Import complete! Successfully created {$created_count} new location(s), updated {$updated_count} location(s)";
@@ -560,9 +560,9 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             if ( isset( $shops[$shop_id] ) ) {
                 $deleted_name = $shops[$shop_id]['name'];
                 unset( $shops[$shop_id] );
-                
+
                 $sort_shops( $shops );
-                update_option( 'sywat_shops_list', $shops );
+                update_option( 'sywat_shops_list', $shops, false );
 
                 $assigned_users = get_users( array( 'meta_key' => 'sywat_shop_id', 'meta_value' => $shop_id ) );
                 foreach ( $assigned_users as $u ) {
