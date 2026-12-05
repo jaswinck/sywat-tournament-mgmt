@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Visual Views
  * Path: includes/checkin/checkin-views.php
- * Description: Pure view renderer for the Check-In Desk portal. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), chronologically ordered Line Capacity Tracker with single-pass O(R) pre-indexed slot & waitlist counters and instant client-side line filter triggers, live AJAX status notice container (#sywat_desk_ajax_notice) and deterministic data-reg-id / data-tracker-* attributes for zero-reload Check-In & Undo Check-In DOM updates, Active Registered Archers section (#sywat_desk_archers_section) keeping the search & Needs Check-In toolbar visible on line selection, table formatted as "LastName, FirstName" consuming pre-formatted display & modal JSON payloads from includes/checkin/checkin-helpers.php for instantaneous zero-reload Check-In & Edit modals, single-button Needs Check-In / Show All view toggle, responsive mobile card labels, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
- * Compliance: Pure view layer — zero database queries, zero business/fee calculations, zero output at include time, zero inline styles, optimizer-safe data-sywat-action triggers, omitted closing PHP tag.
+ * Description: Pure view renderer for the Check-In Desk portal. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), consumes pre-computed Volunteer Hub eligibility (is_hub_enabled) from checkin-data.php, renders chronologically ordered Line Capacity Tracker with single-pass O(R) pre-indexed slot & waitlist counters and instant client-side line filter triggers, live AJAX status notice container (#sywat_desk_ajax_notice) and deterministic data-reg-id / data-tracker-* attributes for zero-reload Check-In & Undo Check-In DOM updates, Active Registered Archers section (#sywat_desk_archers_section) keeping the search & Needs Check-In toolbar visible on line selection, table formatted as "LastName, FirstName" consuming pre-formatted display & modal JSON payloads from includes/checkin/checkin-helpers.php for instantaneous zero-reload Check-In & Edit modals, single-button Needs Check-In / Show All view toggle, responsive mobile card labels, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero business/fee calculations, zero output at include time, zero inline styles, optimizer-safe data-sywat-action triggers, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.8.5
+ * Version: 7.8.6
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -76,25 +76,8 @@ if ( ! function_exists( 'sywat_desk_render_filter_bar' ) ) {
         $can_edit_scores        = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
         $can_manage_seasons     = function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons();
         $selected_t             = isset( $data['selected_tournament'] ) ? $data['selected_tournament'] : '';
-
-        $t_master = ( isset( $data['selected_tournament_data'] ) && is_array( $data['selected_tournament_data'] ) )
-            ? $data['selected_tournament_data']
-            : ( ( isset( $data['tournaments_full'][ $selected_t ] ) && is_array( $data['tournaments_full'][ $selected_t ] ) ) ? $data['tournaments_full'][ $selected_t ] : array() );
-
-        $t_shop_id = 'shop_ccr';
-        if ( is_array( $t_master ) && isset( $t_master['shop_id'] ) && ! empty( $t_master['shop_id'] ) ) {
-            $t_shop_id = $t_master['shop_id'];
-        } elseif ( function_exists( 'sywat_get_tournament_shop_id' ) ) {
-            $t_shop_id = sywat_get_tournament_shop_id( $t_master );
-        }
-
-        $active_hubs = get_option( 'sywat_active_tournaments', array() );
-        if ( ! is_array( $active_hubs ) ) {
-            $active_hubs = array();
-        }
-
-        $is_hub_enabled = ( $t_shop_id === 'shop_ccr' ) && in_array( $selected_t, $active_hubs, true );
-        $tab_query_args = ! empty( $selected_t ) ? array( 'selected_tournament' => rawurlencode( $selected_t ) ) : array();
+        $is_hub_enabled         = ! empty( $data['is_hub_enabled'] );
+        $tab_query_args         = ! empty( $selected_t ) ? array( 'selected_tournament' => rawurlencode( $selected_t ) ) : array();
         ?>
         <!-- Live AJAX Feedback Container -->
         <div id="sywat_desk_ajax_notice" class="no-print" aria-live="polite"></div>
