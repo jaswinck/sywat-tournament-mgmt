@@ -2,10 +2,10 @@
 /**
  * Shared Module: TFAA Event Score Scraper & Verbatim Sync Engine
  * Path: includes/common/sywat-tfaa-sync.php
- * Description: Standalone TFAA remote HTTP scraper, HTML parser, and verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import (using canonical ($reg_ids, $tourn_name) batch deletion and a record_json SQL safety sweep), deduplicates parsed entries before matching so re-syncs never create duplicate [Guest] rows, updates matching local pre-registrations unconditionally, imports all TFAA entries verbatim inside an atomic nested-safe InnoDB transaction batch routed through {$wpdb->prefix}sywat_registrations (with legacy wp_options fallback), acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and executes an Unlock -> Populate -> Lock cycle on all shooting lines strictly post-commit so imported scores are protected from accidental online edits.
+ * Description: Standalone TFAA remote HTTP scraper, HTML parser, and 1:1 verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import (using canonical ($reg_ids, $tourn_name) batch deletion and a record_json SQL safety sweep), imports all TFAA rows 1:1 verbatim (including same-category "[INC]" + completed rounds), updates matching local pre-registrations unconditionally, persists all entries inside an atomic nested-safe InnoDB transaction batch routed through {$wpdb->prefix}sywat_registrations (with legacy wp_options fallback), acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and executes an Unlock -> Populate -> Lock cycle on all shooting lines strictly post-commit so imported scores are protected from accidental online edits.
  * Compliance: Pure backend sync layer — zero HTML echo, DRY reuse of shared identity & style helpers, hoisted match metadata, per-tournament locking, set-based InnoDB batch persistence (with legacy wp_options fallback), post-commit option/cache writes with autoload = false, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.3.1
+ * Version: 8.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -212,8 +212,8 @@ if ( ! function_exists( 'sywat_parse_tfaa_style' ) ) {
  * Fetches the authoritative TFAA results page, acquires the per-tournament MySQL advisory lock,
  * preserves any manual staff "INC" incomplete-round overrides, purges prior TFAA-imported rows
  * for the tournament (using canonical ($reg_ids, $tourn_name) batch deletion + record_json SQL
- * safety sweep), deduplicates parsed rows to prevent duplicate Guest creation on re-sync, updates
- * any matching local pre-registrations unconditionally with TFAA's current
+ * safety sweep), imports all TFAA rows 1:1 verbatim (including same-category "[INC]" + completed
+ * rounds), updates any matching local pre-registrations unconditionally with TFAA's current
  * name/division/gender/style/score/is_inc, persists all updated and newly imported entries
  * atomically via the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy
  * wp_options fallback), and updates line locks, score caches, and gender caches strictly post-commit.
@@ -384,7 +384,7 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
             if ( ! $lock_acquired ) {
                 return array(
                     'success' => false,
-                    'message' => 'Another staff member is currently updating this tournament\'s roster. Please try syncing again in a moment.',
+                    'message' => 'Another staff member is currently updating this tournament\'s roster. Please try again in a moment.',
                 );
             }
         }
@@ -494,30 +494,6 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                 }
                 return $normalize_str( $raw );
             };
-
-            // Deduplicate parsed TFAA rows by (name + division + gender + style + is_guest) so repeated HTML blocks never create duplicate [Guest] rows
-            $deduped_entries = array();
-            $seen_parsed_map = array();
-            foreach ( $parsed_entries as $cand_entry ) {
-                $p_name_key  = $normalize_str( $cand_entry['clean_name'] );
-                $p_div_key   = $normalize_div_key( $cand_entry['division'] );
-                $p_gen_key   = strtolower( trim( (string) $cand_entry['gender'] ) );
-                $p_style_key = $normalize_style_key( $cand_entry['style'] );
-                $p_guest_key = ! empty( $cand_entry['is_guest'] ) ? '1' : '0';
-                $dedup_sig   = $p_name_key . '|||' . $p_div_key . '|||' . $p_gen_key . '|||' . $p_style_key . '|||' . $p_guest_key;
-
-                if ( isset( $seen_parsed_map[ $dedup_sig ] ) ) {
-                    $prev_idx = $seen_parsed_map[ $dedup_sig ];
-                    if ( intval( $cand_entry['score'] ) > intval( $deduped_entries[ $prev_idx ]['score'] ) ) {
-                        $deduped_entries[ $prev_idx ] = $cand_entry;
-                    }
-                    continue;
-                }
-
-                $seen_parsed_map[ $dedup_sig ] = count( $deduped_entries );
-                $deduped_entries[]             = $cand_entry;
-            }
-            $parsed_entries = $deduped_entries;
 
             $local_regs = array();
 
