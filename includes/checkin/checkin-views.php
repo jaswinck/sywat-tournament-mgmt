@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Visual Views
  * Path: includes/checkin/checkin-views.php
- * Description: Pure view renderer for the Check-In Desk portal. Renders role-gated desk navigation tabs with sticky tournament carryover, chronologically ordered Line Capacity Tracker with single-pass O(R) pre-indexed slot & waitlist counters and instant client-side line filter triggers, live AJAX status notice container (#sywat_desk_ajax_notice) and deterministic data-reg-id / data-tracker-* attributes for zero-reload Check-In & Undo Check-In DOM updates, Active Registered Archers section (#sywat_desk_archers_section) keeping the search & Needs Check-In toolbar visible on line selection, table formatted as "LastName, FirstName" consuming pre-formatted display & modal JSON payloads from includes/checkin/checkin-helpers.php for instantaneous zero-reload Check-In & Edit modals, single-button Needs Check-In / Show All view toggle, responsive mobile card labels, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Description: Pure view renderer for the Check-In Desk portal. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), chronologically ordered Line Capacity Tracker with single-pass O(R) pre-indexed slot & waitlist counters and instant client-side line filter triggers, live AJAX status notice container (#sywat_desk_ajax_notice) and deterministic data-reg-id / data-tracker-* attributes for zero-reload Check-In & Undo Check-In DOM updates, Active Registered Archers section (#sywat_desk_archers_section) keeping the search & Needs Check-In toolbar visible on line selection, table formatted as "LastName, FirstName" consuming pre-formatted display & modal JSON payloads from includes/checkin/checkin-helpers.php for instantaneous zero-reload Check-In & Edit modals, single-button Needs Check-In / Show All view toggle, responsive mobile card labels, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
  * Compliance: Pure view layer — zero database queries, zero business/fee calculations, zero output at include time, zero inline styles, optimizer-safe data-sywat-action triggers, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.8.4
+ * Version: 7.8.5
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -94,7 +94,7 @@ if ( ! function_exists( 'sywat_desk_render_filter_bar' ) ) {
         }
 
         $is_hub_enabled = ( $t_shop_id === 'shop_ccr' ) && in_array( $selected_t, $active_hubs, true );
-        $tab_query_args = ! empty( $selected_t ) ? array( 'selected_tournament' => $selected_t ) : array();
+        $tab_query_args = ! empty( $selected_t ) ? array( 'selected_tournament' => rawurlencode( $selected_t ) ) : array();
         ?>
         <!-- Live AJAX Feedback Container -->
         <div id="sywat_desk_ajax_notice" class="no-print" aria-live="polite"></div>
@@ -188,7 +188,7 @@ if ( ! function_exists( 'sywat_desk_render_capacity_tracker' ) ) {
         $desk_base_url = function_exists( 'sywat_page_url' )
             ? add_query_arg(
                 array(
-                    'selected_tournament' => $selected_tournament,
+                    'selected_tournament' => rawurlencode( $selected_tournament ),
                     'selected_line_idx'   => $selected_line_idx,
                 ),
                 sywat_page_url( 'desk' )
@@ -413,7 +413,7 @@ if ( ! function_exists( 'sywat_desk_render_archers_table' ) ) {
         $desk_clean_url = function_exists( 'sywat_page_url' )
             ? add_query_arg(
                 array(
-                    'selected_tournament' => $selected_tournament,
+                    'selected_tournament' => rawurlencode( $selected_tournament ),
                     'selected_line_idx'   => $selected_line_idx,
                 ),
                 sywat_page_url( 'desk' )
