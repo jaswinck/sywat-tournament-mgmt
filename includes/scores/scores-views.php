@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Visual Views & Shortcode Renderer
  * Path: includes/scores/scores-views.php
- * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php (with SQL shop_id scoping when shop-restricted) and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs, canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with version-stamped optimistic-locking rows (data-version) and pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
+ * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php (with SQL shop_id scoping when shop-restricted) and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with version-stamped optimistic-locking rows (data-version) and pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
  * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero output at include time, zero inline styles, zero inline JS attributes (data-sywat-action delegation only), filemtime() cache-busted external JS asset, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.5.0
+ * Version: 8.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -98,7 +98,7 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
         $scores_js_ver  = ( $scores_js_path !== '' && file_exists( $scores_js_path ) ) ? (string) filemtime( $scores_js_path ) : SYWAT_PLUGIN_VERSION;
         wp_enqueue_script( 'sywat-scores-js', SYWAT_PLUGIN_URL . $scores_js_rel, array(), $scores_js_ver, true );
 
-        $tab_query_args = ! empty( $selected_tournament ) ? array( 'selected_tournament' => $selected_tournament ) : array();
+        $tab_query_args = ! empty( $selected_tournament ) ? array( 'selected_tournament' => rawurlencode( $selected_tournament ) ) : array();
         ?>
         <div class="sywat-wrap">
             <div id="sywat_scores_inline_notice"><?php echo $notice; ?></div>
