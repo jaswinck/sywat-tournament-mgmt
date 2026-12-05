@@ -2,10 +2,10 @@
 /**
  * Shared Module: TFAA Event Score Scraper & Verbatim Sync Engine
  * Path: includes/common/sywat-tfaa-sync.php
- * Description: Standalone TFAA remote HTTP scraper, HTML parser, and verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import, updates matching local pre-registrations unconditionally, imports all TFAA entries verbatim inside an atomic nested-safe InnoDB transaction batch routed through {$wpdb->prefix}sywat_registrations (with legacy wp_options fallback), acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and executes an Unlock -> Populate -> Lock cycle on all shooting lines so imported scores are immediately protected from accidental online edits.
- * Compliance: Pure backend sync layer — zero HTML echo, DRY reuse of shared identity & style helpers, hoisted match metadata, per-tournament locking, set-based InnoDB batch persistence (with legacy wp_options fallback), autoload = false on all option writes, omitted closing PHP tag.
+ * Description: Standalone TFAA remote HTTP scraper, HTML parser, and verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import (with canonical tournament-first batch deletion and SQL safety sweep), deduplicates parsed entries before matching so re-syncs never create duplicate [Guest] rows, updates matching local pre-registrations unconditionally, imports all TFAA entries verbatim inside an atomic nested-safe InnoDB transaction batch routed through {$wpdb->prefix}sywat_registrations (with legacy wp_options fallback), acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and executes an Unlock -> Populate -> Lock cycle on all shooting lines strictly post-commit so imported scores are protected from accidental online edits.
+ * Compliance: Pure backend sync layer — zero HTML echo, DRY reuse of shared identity & style helpers, hoisted match metadata, per-tournament locking, set-based InnoDB batch persistence (with legacy wp_options fallback), post-commit option/cache writes with autoload = false, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.2.0
+ * Version: 8.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -210,13 +210,13 @@ if ( ! function_exists( 'sywat_parse_tfaa_style' ) ) {
 /**
  * Core Universal TFAA Event Score Verbatim Sync Engine.
  * Fetches the authoritative TFAA results page, acquires the per-tournament MySQL advisory lock,
- * temporarily unlocks all shooting lines once valid entries are parsed, preserves any manual
- * staff "INC" incomplete-round overrides, purges prior TFAA-imported rows for the tournament,
- * updates any matching local pre-registrations unconditionally with TFAA's current
- * name/division/gender/style/score/is_inc, persists all updated and newly imported entries
- * atomically via the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy
- * wp_options fallback), and re-locks all shooting lines so imported scores cannot be altered
- * online unless explicitly unlocked by an admin or shop manager.
+ * preserves any manual staff "INC" incomplete-round overrides, purges prior TFAA-imported rows
+ * for the tournament (using canonical tournament-first batch deletion + SQL safety sweep),
+ * deduplicates parsed rows to prevent duplicate Guest creation on re-sync, updates any matching
+ * local pre-registrations unconditionally with TFAA's current name/division/gender/style/score/is_inc,
+ * persists all updated and newly imported entries atomically via the indexed
+ * {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback), and updates
+ * line locks, score caches, and gender caches strictly post-commit.
  *
  * @param string $t_name Tournament Title/Key Name.
  * @return array         Result payload array containing success boolean, count, and notice message.
@@ -389,6 +389,19 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
             }
         }
 
+        $locks_key         = 'sywat_locks_' . $t_slug;
+        $now_mysql         = current_time( 'mysql' );
+        $stats_purged      = 0;
+        $stats_updated     = 0;
+        $stats_created     = 0;
+        $used_line_indices = array();
+        $stale_option_keys = array();
+        $master_regs       = array();
+        $scores            = array();
+        $gender_cache      = array();
+        $use_innodb_store  = false;
+        $t_lines           = array();
+
         try {
             // Auto-Expand Line Capacity
             $t_lines    = function_exists( 'sywat_get_tournament_lines' ) ? sywat_get_tournament_lines( $t_data ) : ( isset( $t_data['lines'] ) ? $t_data['lines'] : array() );
@@ -417,7 +430,7 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                     foreach ( $db_results as $row ) {
                         $reg_data = maybe_unserialize( $row->option_value );
                         if ( ! is_array( $reg_data ) ) {
-                            delete_option( $row->option_name );
+                            $stale_option_keys[] = (string) $row->option_name;
                             continue;
                         }
                         if ( empty( $reg_data['id'] ) ) {
@@ -481,13 +494,31 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                 return $normalize_str( $raw );
             };
 
-            $locks_key         = 'sywat_locks_' . $t_slug;
-            $now_mysql         = current_time( 'mysql' );
-            $stats_purged      = 0;
-            $stats_updated     = 0;
-            $stats_created     = 0;
-            $used_line_indices = array();
-            $local_regs        = array();
+            // Deduplicate parsed TFAA rows by (name + division + gender + style + is_guest) so repeated HTML blocks never create duplicate [Guest] rows
+            $deduped_entries = array();
+            $seen_parsed_map = array();
+            foreach ( $parsed_entries as $cand_entry ) {
+                $p_name_key  = $normalize_str( $cand_entry['clean_name'] );
+                $p_div_key   = $normalize_div_key( $cand_entry['division'] );
+                $p_gen_key   = strtolower( trim( (string) $cand_entry['gender'] ) );
+                $p_style_key = $normalize_style_key( $cand_entry['style'] );
+                $p_guest_key = ! empty( $cand_entry['is_guest'] ) ? '1' : '0';
+                $dedup_sig   = $p_name_key . '|||' . $p_div_key . '|||' . $p_gen_key . '|||' . $p_style_key . '|||' . $p_guest_key;
+
+                if ( isset( $seen_parsed_map[ $dedup_sig ] ) ) {
+                    $prev_idx = $seen_parsed_map[ $dedup_sig ];
+                    if ( intval( $cand_entry['score'] ) > intval( $deduped_entries[ $prev_idx ]['score'] ) ) {
+                        $deduped_entries[ $prev_idx ] = $cand_entry;
+                    }
+                    continue;
+                }
+
+                $seen_parsed_map[ $dedup_sig ] = count( $deduped_entries );
+                $deduped_entries[]             = $cand_entry;
+            }
+            $parsed_entries = $deduped_entries;
+
+            $local_regs = array();
 
             $tx_started = false;
             if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
@@ -498,10 +529,6 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
             }
 
             try {
-                // Step 1 of Lock Lifecycle: Temporarily unlock all shooting lines before populating fresh TFAA scores
-                delete_option( $locks_key );
-                wp_cache_delete( $locks_key, 'options' );
-
                 // Snapshot any manually flagged "INC" rounds before purging prior TFAA-imported rows
                 $preserved_inc_by_cat  = array();
                 $preserved_inc_by_name = array();
@@ -510,11 +537,18 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                 // Purge all prior TFAA-imported rows for this tournament so TFAA remains a 1:1 verbatim system of record,
                 // while keeping genuine local shop/online pre-registrations intact for matching below.
                 foreach ( $existing_records as $reg_data ) {
-                    if ( ! is_array( $reg_data ) || empty( $reg_data['id'] ) ) {
+                    if ( ! is_array( $reg_data ) ) {
                         continue;
                     }
 
-                    $r_id           = (string) $reg_data['id'];
+                    $r_id = ! empty( $reg_data['id'] )
+                        ? (string) $reg_data['id']
+                        : ( ! empty( $reg_data['reg_id'] ) ? (string) $reg_data['reg_id'] : '' );
+                    if ( $r_id === '' ) {
+                        continue;
+                    }
+
+                    $reg_data['id'] = $r_id;
                     $is_tfaa_origin = ( strpos( $r_id, 'reg_seq_' ) === 0 || ! empty( $reg_data['tfaa_origin'] ) );
                     $was_inc        = ! empty( $reg_data['is_inc'] ) || ( isset( $scores[ $r_id ]['is_inc'] ) && ! empty( $scores[ $r_id ]['is_inc'] ) );
 
@@ -539,13 +573,24 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                 }
 
                 if ( ! empty( $tfaa_ids_to_purge ) ) {
-                    if ( $use_innodb_store && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
-                        sywat_reg_store_delete_records_batch( $tfaa_ids_to_purge, $t_name );
+                    if ( $use_innodb_store ) {
+                        if ( function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+                            // Canonical signature: ( $tourn_name, $reg_ids )
+                            sywat_reg_store_delete_records_batch( $t_name, $tfaa_ids_to_purge );
+                        }
+                        // Safety SQL sweep inside transaction so zero prior reg_seq_* or tfaa_origin rows survive
+                        $reg_table = $wpdb->prefix . 'sywat_registrations';
+                        $wpdb->query(
+                            $wpdb->prepare(
+                                "DELETE FROM {$reg_table} WHERE tournament_slug = %s AND (reg_id LIKE %s OR raw_payload LIKE %s)",
+                                $t_slug,
+                                $wpdb->esc_like( 'reg_seq_' ) . '%',
+                                '%' . $wpdb->esc_like( '"tfaa_origin"' ) . '%'
+                            )
+                        );
                     } else {
                         foreach ( $tfaa_ids_to_purge as $purge_id ) {
-                            $opt_name = 'sywat_t_' . $t_slug . '_' . $purge_id;
-                            delete_option( $opt_name );
-                            wp_cache_delete( $opt_name, 'options' );
+                            $stale_option_keys[] = 'sywat_t_' . $t_slug . '_' . $purge_id;
                         }
                     }
                 }
@@ -732,45 +777,17 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                     }
                 }
 
-                // Persist batch to indexed InnoDB store (with legacy wp_options fallback)
-                if ( ! empty( $records_to_persist ) ) {
-                    if ( $use_innodb_store ) {
-                        $batch_res = sywat_reg_store_upsert_batch(
-                            $t_name,
-                            $records_to_persist,
-                            array( 'tournaments_map' => $all_tournaments )
-                        );
-                        if ( empty( $batch_res['success'] ) ) {
-                            throw new \RuntimeException( ! empty( $batch_res['message'] ) ? (string) $batch_res['message'] : 'Failed to persist TFAA sync batch.' );
-                        }
-                    } else {
-                        foreach ( $records_to_persist as $prec ) {
-                            update_option( 'sywat_t_' . $t_slug . '_' . $prec['id'], $prec, false );
-                        }
-                        update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
-                    }
-                } elseif ( ! $use_innodb_store ) {
-                    update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
-                }
-
-                update_option( 'sywat_scores_' . $t_slug, $scores, false );
-                update_option( 'sywat_shooter_genders_cache', $gender_cache, false );
-
-                // Step 3 of Lock Lifecycle: Lock all shooting lines so imported scores cannot be edited online unless manually unlocked
-                $locked_lines = array();
-                if ( ! empty( $t_lines ) && is_array( $t_lines ) ) {
-                    foreach ( array_keys( $t_lines ) as $l_idx ) {
-                        $locked_lines[ (string) $l_idx ] = 1;
+                // Persist batch to indexed InnoDB store inside transaction
+                if ( ! empty( $records_to_persist ) && $use_innodb_store ) {
+                    $batch_res = sywat_reg_store_upsert_batch(
+                        $t_name,
+                        $records_to_persist,
+                        array( 'tournaments_map' => $all_tournaments )
+                    );
+                    if ( empty( $batch_res['success'] ) ) {
+                        throw new \RuntimeException( ! empty( $batch_res['message'] ) ? (string) $batch_res['message'] : 'Failed to persist TFAA sync batch.' );
                     }
                 }
-                foreach ( array_keys( $used_line_indices ) as $u_idx ) {
-                    $locked_lines[ (string) $u_idx ] = 1;
-                }
-                if ( empty( $locked_lines ) ) {
-                    $locked_lines['0'] = 1;
-                }
-
-                update_option( $locks_key, $locked_lines, false );
 
                 if ( $tx_started ) {
                     if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
@@ -795,6 +812,41 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
             }
         }
 
+        // Post-commit wp_options & cache updates (strictly outside uncommitted InnoDB transaction & advisory lock)
+        if ( ! empty( $stale_option_keys ) ) {
+            foreach ( $stale_option_keys as $opt_name ) {
+                delete_option( $opt_name );
+                wp_cache_delete( $opt_name, 'options' );
+            }
+        }
+
+        if ( ! $use_innodb_store ) {
+            if ( ! empty( $records_to_persist ) ) {
+                foreach ( $records_to_persist as $prec ) {
+                    update_option( 'sywat_t_' . $t_slug . '_' . $prec['id'], $prec, false );
+                }
+            }
+            update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
+        }
+
+        update_option( 'sywat_scores_' . $t_slug, $scores, false );
+        update_option( 'sywat_shooter_genders_cache', $gender_cache, false );
+
+        // Lock all shooting lines post-commit so imported scores cannot be edited online unless manually unlocked
+        $locked_lines = array();
+        if ( ! empty( $t_lines ) && is_array( $t_lines ) ) {
+            foreach ( array_keys( $t_lines ) as $l_idx ) {
+                $locked_lines[ (string) $l_idx ] = 1;
+            }
+        }
+        foreach ( array_keys( $used_line_indices ) as $u_idx ) {
+            $locked_lines[ (string) $u_idx ] = 1;
+        }
+        if ( empty( $locked_lines ) ) {
+            $locked_lines['0'] = 1;
+        }
+
+        update_option( $locks_key, $locked_lines, false );
         delete_transient( 'sywat_history_profiles_cache' );
         wp_cache_delete( $locks_key, 'options' );
 
