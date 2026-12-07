@@ -369,6 +369,10 @@
         matches.sort(function(a, b) {
             if (a.matchRank !== b.matchRank) return b.matchRank - a.matchRank;
 
+            const aStyled = a.style ? 1 : 0;
+            const bStyled = b.style ? 1 : 0;
+            if (aStyled !== bStyled) return bStyled - aStyled;
+
             const aMember = (a.source === 'member_db') ? 1 : 0;
             const bMember = (b.source === 'member_db') ? 1 : 0;
             if (aMember !== bMember) return bMember - aMember;
