@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Central Roles & Permissions Management
  * Path: includes/core/class-sywat-permissions.php
- * Description: Registers clean TFAA & Shop roles automatically and provides a database-backed, static-cached central capability, menu visibility, WordPress nav menu filtering, and post-login redirect engine (sywat_role_permissions) with 100% backward-compatible sywat_can_*() wrappers (including granular create_import_tournaments gating) and permanent administrator lockout protection.
+ * Description: Registers clean TFAA & Shop roles automatically and provides a database-backed, static-cached central capability, menu visibility, WordPress nav menu filtering, and post-login redirect engine (sywat_role_permissions) with 100% backward-compatible sywat_can_*() wrappers (including granular create_import_tournaments gating and with the retired Volunteer Hub capability removed) and permanent administrator lockout protection.
  * Compliance: Pure core permissions layer — zero output at include time, zero inline styles, O(1) static-cached lookups, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 4.1.0
+ * Version: 4.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -210,7 +210,6 @@ if ( ! function_exists( 'sywat_get_default_role_permissions' ) ) {
 
         $all_caps = array(
             'view_all_shops',
-            'view_volunteer_hub',
             'register_shooters',
             'checkin_archers',
             'manage_waitlists',
@@ -254,7 +253,6 @@ if ( ! function_exists( 'sywat_get_default_role_permissions' ) ) {
 
         $cap_grants = array(
             'view_all_shops'            => array_merge( $global_admins, array( 'tfaa_field_governor' ) ),
-            'view_volunteer_hub'        => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
             'register_shooters'         => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
             'checkin_archers'           => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
             'manage_waitlists'          => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
@@ -544,7 +542,7 @@ if ( ! function_exists( 'sywat_user_can_see_menu' ) ) {
  * Resolve post-login redirect target key for a user based on the Roles Manager redirect matrix.
  *
  * @param int $user_id Optional target user ID (0 defaults to current user).
- * @return string      Redirect key (e.g. 'after_login_manager', 'after_login_shop', 'volunteer_hub', 'home').
+ * @return string      Redirect key (e.g. 'after_login_manager', 'after_login_shop', 'home').
  */
 if ( ! function_exists( 'sywat_get_role_login_redirect' ) ) {
     function sywat_get_role_login_redirect( $user_id = 0 ) {
@@ -720,12 +718,6 @@ if ( ! function_exists( 'sywat_can_access_desk' ) ) {
 if ( ! function_exists( 'sywat_can_register_shooters' ) ) {
     function sywat_can_register_shooters( $user_id = 0 ) {
         return sywat_user_can( 'register_shooters', $user_id );
-    }
-}
-
-if ( ! function_exists( 'sywat_can_view_volunteer_hub' ) ) {
-    function sywat_can_view_volunteer_hub( $user_id = 0 ) {
-        return sywat_user_can( 'view_volunteer_hub', $user_id );
     }
 }
 
