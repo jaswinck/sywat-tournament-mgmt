@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Visual Views & Shortcode Renderer
  * Path: includes/scores/scores-views.php
- * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php (with SQL shop_id scoping when shop-restricted) and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with version-stamped optimistic-locking rows (data-version) and pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars.
+ * Description: Pure presentation renderer for the Batch Score Entry application ([sywat_scores]), consuming pre-scoped active-season/non-historical tournament context and O(R) line score metrics from includes/scores/scores-data.php (with SQL shop_id scoping when shop-restricted) and pre-formatted surname-sorted rows from includes/scores/scores-helpers.php. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), canonical shooting line labels, line score tracker cards with Roles Manager capability-gated Lock/Unlock controls (can_lock_lines), surname-sorted ("LastName, FirstName") archer score entry table with version-stamped optimistic-locking rows (data-version) and pre-indexed live search tokens followed by a single-button Unentered / Show All view toggle, per-archer "INC" incomplete-round toggle, isolated uncommitted-only Save Scores trigger, Roles Manager capability-gated Export CSV trigger (can_export_scores) with locked-line validation, responsive mobile card labels, and optimizer-safe delegated control toolbars (with retired Volunteer Hub back-navigation removed).
  * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero output at include time, zero inline styles, zero inline JS attributes (data-sywat-action delegation only), filemtime() cache-busted external JS asset, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.5.1
+ * Version: 8.5.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -42,7 +42,6 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
         $lines                  = isset( $ctx['lines'] ) && is_array( $ctx['lines'] ) ? $ctx['lines'] : array();
         $locked_lines           = isset( $ctx['locked_lines'] ) && is_array( $ctx['locked_lines'] ) ? $ctx['locked_lines'] : array();
         $current_view_locked    = ! empty( $ctx['current_view_locked'] );
-        $is_hub_enabled         = ! empty( $ctx['is_hub_enabled'] );
 
         // Execute Action Handlers (Line Lock Toggle / CSV Export Guard) prior to loading table records
         $notice = '';
@@ -165,10 +164,6 @@ if ( ! function_exists( 'render_sywat_scores_app' ) ) {
                                 </select>
                             </div>
                         </form>
-
-                        <?php if ( $is_hub_enabled ) : ?>
-                            <a href="<?php echo esc_url( sywat_page_url( 'volunteer_hub' ) ); ?>" class="sywat-btn sywat-btn-secondary sywat-btn-icon-back">Back to Hub</a>
-                        <?php endif; ?>
                     </div>
                 </div>
 
