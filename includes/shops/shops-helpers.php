@@ -1,48 +1,64 @@
 <?php
 /**
- * Sub-Module: Shop Helpers & WP User Profile Integration
+ * Sub-Module: Shop & Club Pure Formatting & Canonical ID Helpers
  * Path: includes/shops/shops-helpers.php
- * Description: Provides formatting, normalization, registration link sanitization helpers, and WP user profile shop assignment hooks.
+ * Description: Stateless scalar and array normalizers for phone numbers, TFAA districts, US state dropdown values, repeatable external registration links, and pure O(1) canonical shop-ID resolution against a supplied $all_shops directory map.
+ * Compliance: Pure helper layer — zero $wpdb queries, zero get_option()/update_option() calls, zero get_user_meta()/get_userdata() calls, zero HTML output, zero file-include side-effects, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 2.9.1
+ * Version: 3.0.0
  */
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
 
 /**
- * Standardize Phone Number Formatting (XXX-XXX-XXXX)
+ * Standardize Phone Number Formatting (XXX-XXX-XXXX).
+ *
+ * @param string $phone Raw phone number input.
+ * @return string       Formatted 10-digit phone number or sanitized string.
  */
 if ( ! function_exists( 'sywat_format_phone_number' ) ) {
     function sywat_format_phone_number( $phone ) {
-        $digits = preg_replace( '/\D/', '', $phone );
+        $digits = preg_replace( '/\D/', '', (string) $phone );
         if ( strlen( $digits ) === 10 ) {
             return substr( $digits, 0, 3 ) . '-' . substr( $digits, 3, 3 ) . '-' . substr( $digits, 6, 4 );
         }
-        return sanitize_text_field( $phone );
+        return sanitize_text_field( (string) $phone );
     }
 }
 
 /**
- * Helper: Normalize District Input (e.g. "1", "6", "Dist 6", "District #7") to Standard Key ("District 1" - "District 7")
+ * Normalize District Input (e.g. "1", "6", "Dist 6", "District #7") to Standard Key ("District 1" - "District 7").
+ *
+ * @param string|int $input Raw district value.
+ * @return string           Canonical district label or sanitized string.
  */
 if ( ! function_exists( 'sywat_normalize_district' ) ) {
     function sywat_normalize_district( $input ) {
-        if ( empty( $input ) ) return '';
+        if ( empty( $input ) ) {
+            return '';
+        }
         $num = preg_replace( '/[^0-9]/', '', (string) $input );
-        if ( ! empty( $num ) && intval( $num ) >= 1 && intval( $num ) <= 7 ) {
+        if ( $num !== '' && intval( $num ) >= 1 && intval( $num ) <= 7 ) {
             return 'District ' . intval( $num );
         }
-        return sanitize_text_field( $input );
+        return sanitize_text_field( (string) $input );
     }
 }
 
 /**
- * Helper: Normalize State Input to Match Form Dropdown Values
+ * Normalize State Input to Match Form Dropdown Values.
+ *
+ * @param string $input Raw state code or full name.
+ * @return string       Canonical state dropdown option label.
  */
 if ( ! function_exists( 'sywat_normalize_state_code' ) ) {
     function sywat_normalize_state_code( $input ) {
-        $clean = strtolower( trim( $input ) );
-        if ( empty( $clean ) ) return 'TX - Texas';
+        $clean = strtolower( trim( (string) $input ) );
+        if ( $clean === '' ) {
+            return 'TX - Texas';
+        }
 
         $state_map = array(
             'tx'         => 'TX - Texas',
@@ -57,20 +73,19 @@ if ( ! function_exists( 'sywat_normalize_state_code' ) ) {
             'arkansas'   => 'AR - Arkansas',
         );
 
-        foreach ( $state_map as $key => $full_val ) {
+        foreach ( $state_map as $full_val ) {
             if ( strcasecmp( $clean, strtolower( $full_val ) ) === 0 ) {
                 return $full_val;
             }
         }
 
-        return isset( $state_map[$clean] ) ? $state_map[$clean] : 'TX - Texas';
+        return isset( $state_map[ $clean ] ) ? $state_map[ $clean ] : 'TX - Texas';
     }
 }
 
 /**
  * Sanitize and normalize repeatable external online registration links.
  * Accepts either parallel ($labels, $urls) POST arrays or an array of associative ['label' => ..., 'url' => ...] items.
- * Pure array formatter with zero database queries.
  *
  * @param array      $labels_or_items Parallel labels array when $urls is passed, or array of link items.
  * @param array|null $urls            Optional parallel URLs array from form submission.
@@ -140,7 +155,6 @@ if ( ! function_exists( 'sywat_sanitize_registration_links' ) ) {
 
 /**
  * Extract normalized default online registration links from a shop or tournament record array.
- * Pure array accessor with zero database queries.
  *
  * @param array $record Shop or tournament configuration array.
  * @return array<int, array{label: string, url: string}> Normalized list of registration links.
@@ -155,136 +169,94 @@ if ( ! function_exists( 'sywat_get_shop_registration_links' ) ) {
 }
 
 /**
- * Ensure default seed shop exists upon loading
+ * Pure Canonical Shop ID Resolver.
+ * Maps any raw shop identifier — canonical key ("shop_legacy-archery"), suffixed key ("shop_legacy-archery_a1b2"),
+ * unprefixed slug ("legacy-archery"), underscore variant ("shop_legacy_archery"), or display name ("Legacy Archery") —
+ * to its exact canonical key in the explicitly supplied $all_shops array.
+ *
+ * @param string $raw_value Raw shop ID, slug, or display name.
+ * @param array  $all_shops Master shops directory map keyed by canonical shop_id (passed from Data/Controller layer).
+ * @return string           Canonical shop_id key from $all_shops, or trimmed raw string when unmatched.
  */
-add_action( 'init', 'sywat_ensure_default_shop_exists' );
-if ( ! function_exists( 'sywat_ensure_default_shop_exists' ) ) {
-    function sywat_ensure_default_shop_exists() {
-        $shops = get_option( 'sywat_shops_list', array() );
-        if ( empty( $shops ) || ! is_array( $shops ) ) {
-            $default_lines = array(
-                array( 'name' => 'Saturday 10AM', 'cap_20yd' => 20, 'cap_cub' => 5 ),
-                array( 'name' => 'Saturday 2PM',  'cap_20yd' => 20, 'cap_cub' => 5 ),
-                array( 'name' => 'Sunday 10AM',   'cap_20yd' => 20, 'cap_cub' => 5 ),
-                array( 'name' => 'Sunday 2PM',    'cap_20yd' => 20, 'cap_cub' => 5 ),
-            );
-            $shops = array(
-                'shop_ccr' => array(
-                    'id'            => 'shop_ccr',
-                    'name'          => 'Cinnamon Creek Ranch',
-                    'district'      => 'District 5',
-                    'facilities'    => array( 'pro_shop', 'indoor_range', '3d_range' ),
-                    'contact'       => 'Hannah Lange / Beau Brennan',
-                    'email'         => 'events@cinnamoncreekranch.com / beau@cinnamoncreekranch.com',
-                    'phone'         => '817-439-8998',
-                    'address_1'     => '13795 Old Denton Rd',
-                    'address_2'     => '',
-                    'city'          => 'Roanoke',
-                    'state'         => 'TX - Texas',
-                    'zip'           => '76262',
-                    'default_lines' => $default_lines,
-                    'created_at'    => current_time( 'mysql' ),
-                )
-            );
-            update_option( 'sywat_shops_list', $shops, false );
+if ( ! function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+    function sywat_resolve_canonical_shop_id( $raw_value, $all_shops = array() ) {
+        $trimmed = trim( (string) $raw_value );
+        if ( $trimmed === '' || empty( $all_shops ) || ! is_array( $all_shops ) ) {
+            return $trimmed;
         }
-    }
-}
 
-/**
- * Fetch All Configured Archery Shops & Clubs (Sorted Alphabetically by Name)
- */
-if ( ! function_exists( 'sywat_get_shops' ) ) {
-    function sywat_get_shops() {
-        $shops = get_option( 'sywat_shops_list', array() );
-        if ( is_array( $shops ) && ! empty( $shops ) ) {
-            uasort( $shops, function( $a, $b ) {
-                $name_a = isset( $a['name'] ) ? $a['name'] : '';
-                $name_b = isset( $b['name'] ) ? $b['name'] : '';
-                return strcasecmp( $name_a, $name_b );
-            });
+        if ( isset( $all_shops[ $trimmed ] ) ) {
+            return $trimmed;
         }
-        return is_array( $shops ) ? $shops : array();
-    }
-}
 
-/**
- * Fetch Current User's Assigned Shop ID
- * Allows Administrators, Executive Board, and Tournament Directors to switch shop views freely
- */
-if ( ! function_exists( 'sywat_get_current_user_shop_id' ) ) {
-    function sywat_get_current_user_shop_id() {
-        $user = wp_get_current_user();
-        if ( ! $user || ! $user->ID ) return 'shop_ccr';
+        $lookup = array();
+        foreach ( $all_shops as $s_id => $s_data ) {
+            $s_id_str   = (string) $s_id;
+            $s_id_lower = strtolower( trim( $s_id_str ) );
+            if ( $s_id_lower !== '' ) {
+                $lookup[ $s_id_lower ] = $s_id_str;
 
-        $admin_roles = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor' );
-        if ( array_intersect( $admin_roles, (array) $user->roles ) ) {
-            if ( isset( $_REQUEST['sywat_shop_filter'] ) ) {
-                return sanitize_text_field( $_REQUEST['sywat_shop_filter'] );
+                $base_key = preg_replace( '/_[0-9a-f]{4}$/i', '', $s_id_lower );
+                if ( $base_key !== '' && ! isset( $lookup[ $base_key ] ) ) {
+                    $lookup[ $base_key ] = $s_id_str;
+                }
+
+                if ( strpos( $base_key, 'shop_' ) === 0 ) {
+                    $unprefixed = substr( $base_key, 5 );
+                    if ( $unprefixed !== '' ) {
+                        if ( ! isset( $lookup[ $unprefixed ] ) ) {
+                            $lookup[ $unprefixed ] = $s_id_str;
+                        }
+                        $slug_unpref = sanitize_title( str_replace( '_', '-', $unprefixed ) );
+                        if ( $slug_unpref !== '' ) {
+                            if ( ! isset( $lookup[ $slug_unpref ] ) ) {
+                                $lookup[ $slug_unpref ] = $s_id_str;
+                            }
+                            if ( ! isset( $lookup[ 'shop_' . $slug_unpref ] ) ) {
+                                $lookup[ 'shop_' . $slug_unpref ] = $s_id_str;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ( is_array( $s_data ) ) {
+                $title = ! empty( $s_data['name'] )
+                    ? (string) $s_data['name']
+                    : ( ! empty( $s_data['shop_name'] )
+                        ? (string) $s_data['shop_name']
+                        : ( ! empty( $s_data['title'] ) ? (string) $s_data['title'] : '' ) );
+                $norm_title = strtolower( trim( $title ) );
+                if ( $norm_title !== '' ) {
+                    $lookup[ $norm_title ] = $s_id_str;
+                    $slug_title            = sanitize_title( $title );
+                    if ( $slug_title !== '' ) {
+                        $under_title                            = str_replace( '-', '_', $slug_title );
+                        $lookup[ $slug_title ]                  = $s_id_str;
+                        $lookup[ 'shop_' . $slug_title ]        = $s_id_str;
+                        $lookup[ $under_title ]                 = $s_id_str;
+                        $lookup[ 'shop_' . $under_title ]       = $s_id_str;
+                    }
+                }
             }
         }
 
-        $shop_id = get_user_meta( $user->ID, 'sywat_shop_id', true );
-        return ! empty( $shop_id ) ? $shop_id : 'shop_ccr';
-    }
-}
-
-/**
- * WP Admin User Profile Integration (Users > Edit User)
- */
-add_action( 'show_user_profile', 'sywat_render_user_profile_shop_field' );
-add_action( 'edit_user_profile', 'sywat_render_user_profile_shop_field' );
-
-if ( ! function_exists( 'sywat_render_user_profile_shop_field' ) ) {
-    function sywat_render_user_profile_shop_field( $user ) {
-        $curr_user = wp_get_current_user();
-        $admin_roles = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director' );
-        if ( ! array_intersect( $admin_roles, (array) $curr_user->roles ) ) return;
-
-        $target_roles = array( 'sywat_shop_manager', 'sywat_shop_user', 'tfaa_tournament_director' );
-        if ( ! array_intersect( $target_roles, (array) $user->roles ) ) {
-            return;
+        $cand_lower = strtolower( $trimmed );
+        if ( isset( $lookup[ $cand_lower ] ) ) {
+            return $lookup[ $cand_lower ];
         }
-        $current_shop = get_user_meta( $user->ID, 'sywat_shop_id', true );
-        $shops = sywat_get_shops();
-        ?>
-        <h3>SYWAT Tournament Shop / Club Assignment</h3>
-        <table class="form-table">
-            <tr>
-                <th><label for="sywat_shop_id">Assigned Location</label></th>
-                <td>
-                    <select name="sywat_shop_id" id="sywat_shop_id">
-                        <option value="" <?php selected( empty( $current_shop ), true ); ?>>-- Unassigned (No Shop/Club Linked) --</option>
-                        <?php foreach ( $shops as $s_id => $shop ): ?>
-                            <option value="<?php echo esc_attr( $s_id ); ?>" <?php selected( $current_shop, $s_id ); ?>>
-                                <?php echo esc_html( $shop['name'] ); ?> (ID: <?php echo esc_html( $s_id ); ?>)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <p class="description">Select the shop or club this user account belongs to for tournament management and scoping.</p>
-                </td>
-            </tr>
-        </table>
-        <?php
-    }
-}
 
-add_action( 'personal_options_update', 'sywat_save_user_profile_shop_field' );
-add_action( 'edit_user_profile_update', 'sywat_save_user_profile_shop_field' );
-
-if ( ! function_exists( 'sywat_save_user_profile_shop_field' ) ) {
-    function sywat_save_user_profile_shop_field( $user_id ) {
-        $curr_user = wp_get_current_user();
-        $admin_roles = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director' );
-        if ( ! array_intersect( $admin_roles, (array) $curr_user->roles ) ) return;
-
-        if ( isset( $_POST['sywat_shop_id'] ) ) {
-            $val = sanitize_text_field( $_POST['sywat_shop_id'] );
-            if ( empty( $val ) ) {
-                delete_user_meta( $user_id, 'sywat_shop_id' );
-            } else {
-                update_user_meta( $user_id, 'sywat_shop_id', $val );
+        $unpref_cand = ( strpos( $cand_lower, 'shop_' ) === 0 ) ? substr( $cand_lower, 5 ) : $cand_lower;
+        $cand_slug   = sanitize_title( str_replace( '_', '-', $unpref_cand ) );
+        if ( $cand_slug !== '' ) {
+            if ( isset( $lookup[ 'shop_' . $cand_slug ] ) ) {
+                return $lookup[ 'shop_' . $cand_slug ];
+            }
+            if ( isset( $lookup[ $cand_slug ] ) ) {
+                return $lookup[ $cand_slug ];
             }
         }
+
+        return $trimmed;
     }
 }
