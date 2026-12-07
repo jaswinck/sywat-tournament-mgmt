@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Volunteer Hub Portal View Renderer
  * Path: includes/tournaments/volunteer-hub.php
- * Description: Staff Volunteer Hub portal view ([sywat_volunteer_hub]) featuring .sywat-tracker-grid line cards and real-time roster stats, gated by sywat_can_view_volunteer_hub() and scoped by sywat_can_view_all_shops().
- * Compliance: Pure view layer — zero direct DB queries, zero inline style attributes, omitted closing PHP tag.
+ * Description: Staff Volunteer Hub portal view ([sywat_volunteer_hub]) featuring .sywat-tracker-grid line cards and real-time roster stats, gated by sywat_can_view_volunteer_hub(), scoped via sywat_can_view_all_shops() and canonical 4-tier sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) resolution (preventing unassigned cross-shop leakage), and routed cleanly via sywat_page_url() with URL-encoded tournament carryover.
+ * Compliance: Pure view layer — zero direct DB queries, zero get_option()/get_user_meta() calls, zero hardcoded page paths, zero inline style attributes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 5.2.0
+ * Version: 5.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,6 +13,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
+    /**
+     * Render the Volunteer Hub portal shortcode ([sywat_volunteer_hub]).
+     *
+     * @return string Buffered HTML markup.
+     */
     function render_sywat_volunteer_hub() {
         $can_view_hub = function_exists( 'sywat_can_view_volunteer_hub' )
             ? sywat_can_view_volunteer_hub()
@@ -27,19 +32,30 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
         // Fetch central data bundle from Data Access Engine (No direct DB queries in View layer)
         $data = function_exists( 'sywat_get_master_portal_data' ) ? sywat_get_master_portal_data() : array();
 
-        $tournaments        = isset( $data['tournaments'] ) ? $data['tournaments'] : array();
-        $active_tournaments = isset( $data['active_tournaments'] ) ? $data['active_tournaments'] : array();
-        $user_shop_id       = isset( $data['user_shop_id'] ) ? $data['user_shop_id'] : 'shop_ccr';
+        $tournaments        = isset( $data['tournaments'] ) && is_array( $data['tournaments'] ) ? $data['tournaments'] : array();
+        $active_tournaments = isset( $data['active_tournaments'] ) && is_array( $data['active_tournaments'] ) ? $data['active_tournaments'] : array();
+        $all_shops          = isset( $data['all_shops'] ) && is_array( $data['all_shops'] ) ? $data['all_shops'] : array();
+        $user_shop_id       = isset( $data['user_shop_id'] ) ? (string) $data['user_shop_id'] : '';
         $can_manage_seasons = ! empty( $data['can_manage_seasons'] );
-        $can_view_all_shops = function_exists( 'sywat_can_view_all_shops' )
-            ? sywat_can_view_all_shops()
-            : $can_manage_seasons;
-        $registrations      = isset( $data['registrations'] ) ? $data['registrations'] : array();
+        $can_view_all_shops = ! empty( $data['can_view_all_shops'] )
+            ? (bool) $data['can_view_all_shops']
+            : ( function_exists( 'sywat_can_view_all_shops' ) ? sywat_can_view_all_shops() : $can_manage_seasons );
+        $registrations      = isset( $data['registrations'] ) && is_array( $data['registrations'] ) ? $data['registrations'] : array();
 
         $display_tournaments = array();
         foreach ( $tournaments as $t_name => $t_data ) {
-            $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( in_array( $t_name, $active_tournaments ) && ( $can_view_all_shops || $t_shop === $user_shop_id ) ) {
+            if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) ) {
+                continue;
+            }
+            if ( ! in_array( $t_name, $active_tournaments, true ) ) {
+                continue;
+            }
+
+            $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+
+            if ( $can_view_all_shops || ( $user_shop_id !== '' && $t_shop === $user_shop_id ) ) {
                 $display_tournaments[ $t_name ] = function_exists( 'sywat_get_tournament_lines' ) ? sywat_get_tournament_lines( $t_data ) : array();
             }
         }
@@ -57,16 +73,16 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
             return $count;
         };
 
-        $desk_base_url   = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'desk' ) : '/sywat-desk/';
-        $scores_base_url = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'enter_scores' ) : '/sywat-enter-scores/';
+        $desk_base_url   = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'desk' ) : '';
+        $scores_base_url = function_exists( 'sywat_page_url' ) ? sywat_page_url( 'enter_scores' ) : '';
         ?>
         <div class="sywat-wrap">
-            <?php if ( empty( $display_tournaments ) ): ?>
+            <?php if ( empty( $display_tournaments ) ) : ?>
                 <div class="sywat-card">
                     <p class="sywat-empty-text">No active tournaments currently enabled for the Volunteer Hub.</p>
                 </div>
-            <?php else: ?>
-                <?php foreach ( $display_tournaments as $t_name => $t_lines ): ?>
+            <?php else : ?>
+                <?php foreach ( $display_tournaments as $t_name => $t_lines ) : ?>
                     <div class="sywat-card">
                         <div class="sywat-card-header-bar">
                             <div>
@@ -77,7 +93,7 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
                             </div>
                         </div>
 
-                        <?php if ( ! empty( $t_lines ) && is_array( $t_lines ) ): ?>
+                        <?php if ( ! empty( $t_lines ) && is_array( $t_lines ) ) : ?>
                             <?php
                             $day_groups = array();
                             foreach ( $t_lines as $idx => $line ) {
@@ -94,12 +110,12 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
                             }
                             ?>
 
-                            <?php foreach ( $day_groups as $day_label => $group_item_list ): ?>
+                            <?php foreach ( $day_groups as $day_label => $group_item_list ) : ?>
                                 <div class="sywat-day-group-header">
                                     📅 <?php echo esc_html( $day_label ); ?> Lines
                                 </div>
                                 <div class="sywat-tracker-grid">
-                                    <?php foreach ( $group_item_list as $item ): ?>
+                                    <?php foreach ( $group_item_list as $item ) : ?>
                                         <?php
                                         $idx        = $item['idx'];
                                         $line       = $item['line'];
@@ -118,14 +134,14 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
 
                                         $checkin_url = add_query_arg(
                                             array(
-                                                'selected_tournament' => $t_name,
+                                                'selected_tournament' => rawurlencode( $t_name ),
                                                 'selected_line_idx'   => $idx,
                                             ),
                                             $desk_base_url
                                         );
                                         $scores_url = add_query_arg(
                                             array(
-                                                'selected_tournament' => $t_name,
+                                                'selected_tournament' => rawurlencode( $t_name ),
                                                 'selected_line_idx'   => $idx,
                                             ),
                                             $scores_base_url
@@ -150,7 +166,7 @@ if ( ! function_exists( 'render_sywat_volunteer_hub' ) ) {
                                     <?php endforeach; ?>
                                 </div>
                             <?php endforeach; ?>
-                        <?php else: ?>
+                        <?php else : ?>
                             <p class="sywat-empty-text">No shooting lines configured for this tournament.</p>
                         <?php endif; ?>
                     </div>
