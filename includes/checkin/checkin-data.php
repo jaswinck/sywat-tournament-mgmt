@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Data Layer
  * Path: includes/checkin/checkin-data.php
- * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, scopes multi-shop tournament visibility via sywat_can_view_all_shops(), pre-computes Volunteer Hub eligibility (is_hub_enabled) so views make zero option lookups, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
+ * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, scopes multi-shop tournament visibility via sywat_can_view_all_shops() and canonical 4-tier sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) resolution (preventing unassigned cross-shop leakage), enables Volunteer Hub back-navigation (is_hub_enabled) for any host shop with an active hub event, queries active-tournament registrations via indexed InnoDB queries (sywat_reg_store_get_tournament_records) strictly for the verified scoped tournament, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, zero one-time install migrations (isolated in checkin-install.php), shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.1
+ * Version: 7.5.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @param array $reg   Archer registration dataset.
  * @param array $lines Shooting line configuration array.
- * @return string Resolved array line key index.
+ * @return string      Resolved array line key index.
  */
 if ( ! function_exists( 'sywat_desk_resolve_line_idx' ) ) {
     function sywat_desk_resolve_line_idx( $reg, $lines ) {
@@ -154,7 +154,15 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             ? sywat_can_view_all_shops()
             : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
 
-        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : 'shop_ccr';
+        $all_shops = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array();
+        if ( ! is_array( $all_shops ) ) {
+            $all_shops = array();
+        }
+
+        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+        if ( $user_shop_id !== '' && function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+            $user_shop_id = sywat_resolve_canonical_shop_id( $user_shop_id, $all_shops );
+        }
 
         $all_tournaments = get_option( 'sywat_tournaments_list', array() );
         if ( empty( $all_tournaments ) || ! is_array( $all_tournaments ) ) {
@@ -197,8 +205,10 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                 continue;
             }
 
-            $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( ! $is_admin && $t_shop !== $user_shop_id ) {
+            $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+            if ( ! $is_admin && ( $user_shop_id === '' || $t_shop !== $user_shop_id ) ) {
                 continue;
             }
 
@@ -221,8 +231,10 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                 if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) ) {
                     continue;
                 }
-                $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-                if ( $is_admin || $t_shop === $user_shop_id ) {
+                $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                    ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                    : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+                if ( $is_admin || ( $user_shop_id !== '' && $t_shop === $user_shop_id ) ) {
                     $scoped_raw[ $t_name ] = $t_data;
                 }
             }
@@ -268,7 +280,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                 foreach ( $sorted_keys as $k ) {
                     if ( in_array( $k, $active_hubs, true ) ) {
                         $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
-                            ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ] )
+                            ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ], $k, $all_shops )
                             : ( isset( $scoped_raw[ $k ]['shop_id'] ) ? (string) $scoped_raw[ $k ]['shop_id'] : '' );
                         if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
                             $selected_tournament = $k;
@@ -311,7 +323,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                 if ( ! empty( $s_date ) && $s_date >= $today_ymd ) {
                     $any_upcoming[ $k ] = $s_date;
                     $t_shop             = function_exists( 'sywat_get_tournament_shop_id' )
-                        ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ] )
+                        ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ], $k, $all_shops )
                         : ( isset( $scoped_raw[ $k ]['shop_id'] ) ? (string) $scoped_raw[ $k ]['shop_id'] : '' );
                     if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
                         $shop_upcoming[ $k ] = $s_date;
@@ -363,13 +375,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             ? $scoped_raw[ $selected_tournament ]
             : ( isset( $all_tournaments[ $selected_tournament ] ) ? $all_tournaments[ $selected_tournament ] : array() );
 
-        $selected_t_shop_id = 'shop_ccr';
-        if ( is_array( $selected_t_data ) && ! empty( $selected_t_data['shop_id'] ) ) {
-            $selected_t_shop_id = $selected_t_data['shop_id'];
-        } elseif ( function_exists( 'sywat_get_tournament_shop_id' ) ) {
-            $selected_t_shop_id = sywat_get_tournament_shop_id( $selected_t_data );
-        }
-        $is_hub_enabled = ( $selected_t_shop_id === 'shop_ccr' ) && in_array( $selected_tournament, $active_hubs, true );
+        $is_hub_enabled = ( ! empty( $selected_tournament ) && in_array( $selected_tournament, $active_hubs, true ) );
 
         $lines = isset( $tournaments[ $selected_tournament ] ) && is_array( $tournaments[ $selected_tournament ] ) ? $tournaments[ $selected_tournament ] : array();
         if ( ! empty( $lines ) && function_exists( 'sywat_compare_tournament_lines' ) ) {
@@ -416,14 +422,13 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             $selected_line_idx = $first_open_line_idx;
         }
 
-        // Load active tournament registrations from indexed InnoDB store (shop-scoped in SQL when restricted)
+        // Load active tournament registrations strictly for the verified scoped tournament via indexed InnoDB store
         $registrations = array();
-        if ( $active_t_slug !== '' ) {
+        if ( $active_t_slug !== '' && isset( $scoped_raw[ $selected_tournament ] ) ) {
             if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
                 $registrations = sywat_reg_store_get_tournament_records(
                     $selected_tournament,
                     array(
-                        'shop_id'            => ! $is_admin ? $user_shop_id : '',
                         'exclude_historical' => true,
                     )
                 );
