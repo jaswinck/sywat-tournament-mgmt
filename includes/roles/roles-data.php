@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Data Layer
  * Path: includes/roles/roles-data.php
- * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups using the canonical capability keys consumed by includes/core/class-sywat-permissions.php, isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps) aligned with includes/auth/sywat-auth-views.php, resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and reads/writes the canonical sywat_role_permissions option (autoload = false) with automatic cache invalidation.
+ * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups using the canonical capability keys consumed by includes/core/class-sywat-permissions.php (including granular create_import_tournaments separation from manage_tournaments), isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps) aligned with includes/auth/sywat-auth-views.php, resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and reads/writes the canonical sywat_role_permissions option (autoload = false) with automatic cache invalidation.
  * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero hardcoded page paths, autoload = false on all option writes, zero output at include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.0
+ * Version: 1.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -73,23 +73,27 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'tournaments_seasons_shops' => array(
                 'label' => 'Tournaments, Seasons & Shops',
                 'caps'  => array(
-                    'manage_tournaments' => array(
+                    'manage_tournaments'        => array(
                         'label'       => 'Manage Tournaments & Rosters',
-                        'description' => 'Create or edit tournaments, set up shooting lines, print rosters, and generate invoices.',
+                        'description' => 'Edit existing tournaments, set up shooting lines, manage rosters, print rosters, and generate invoices.',
                     ),
-                    'manage_seasons'     => array(
+                    'create_import_tournaments' => array(
+                        'label'       => 'Create, Import & Delete Tournaments',
+                        'description' => 'Add new tournaments, bulk import season schedules, and delete tournaments.',
+                    ),
+                    'manage_seasons'            => array(
                         'label'       => 'Manage Seasons',
                         'description' => 'Create, edit, and archive competitive seasons and Best-N standings rules.',
                     ),
-                    'push_standings'     => array(
+                    'push_standings'            => array(
                         'label'       => 'Publish Weekend Standings',
                         'description' => 'Push recorded tournament scores to the public Season Standings leaderboard.',
                     ),
-                    'manage_own_shop'    => array(
+                    'manage_own_shop'           => array(
                         'label'       => 'Manage Assigned Shop Profile',
                         'description' => 'Update contact info, line templates, and staff for their assigned shop.',
                     ),
-                    'manage_all_shops'   => array(
+                    'manage_all_shops'          => array(
                         'label'       => 'Manage All Shops & Clubs',
                         'description' => 'Add, edit, or remove any archery shop or club statewide.',
                     ),
