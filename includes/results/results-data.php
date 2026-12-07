@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Data Access & Aggregation Engine
  * Path: includes/results/results-data.php
- * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
+ * Description: Pure database retrieval and batch aggregation layer for 18-month rolling-window historical shooter lookups (filtered strictly by actual tournament competition dates in sywat_tournaments_list via set-based indexed InnoDB queries rather than WordPress import timestamps, excluding Guest, No-Show, and retired shooting styles), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, set-based indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.4.2
+ * Version: 1.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,170 +13,320 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Fetches distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
- * Queries custom scores tables and active tournament registration records via the indexed InnoDB store
- * (with legacy wp_options fallback excluding archived "_hist_" records), returning ONLY complete
- * (Name, Division, Gender, Style) profiles within the 18-month rolling window.
+ * Fetch distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
+ * Evaluates the 18-month cutoff strictly against each tournament's actual competition date
+ * (end_date / start_date in sywat_tournaments_list) rather than database row import timestamps,
+ * executes a single set-based indexed query against {$wpdb->prefix}sywat_registrations for
+ * participating/scored entries in eligible tournaments (including recent <18-month TFAA historical
+ * imports while excluding multi-year-old archives), normalizes archer names into canonical
+ * "First Last" format, and excludes No-Show, Guest, and retired/inactive shooting styles.
  *
  * @return array List of shooter objects for JS localization.
  */
 if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
-    /**
-     * Fetch distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
-     *
-     * @return array List of shooter objects for JS localization.
-     */
     function sywat_get_historical_shooters() {
         global $wpdb;
 
-        $shooters      = array();
-        $seen_keys     = array();
-        $has_div_res   = function_exists( 'sywat_results_resolve_division_record' );
-        $has_style_res = function_exists( 'sywat_results_resolve_style_record' );
-        $cutoff_ts     = strtotime( '-18 months', current_time( 'timestamp' ) );
+        $shooters        = array();
+        $seen_keys       = array();
+        $has_div_res     = function_exists( 'sywat_results_resolve_division_record' );
+        $has_style_res   = function_exists( 'sywat_results_resolve_style_record' );
+        $has_clean_name  = function_exists( 'sywat_results_clean_archer_name' );
+        $has_norm_fl     = function_exists( 'sywat_normalize_name_first_last' );
+        $has_match_keys  = function_exists( 'sywat_normalize_archer_match_keys' );
+        $now_ts          = function_exists( 'current_time' ) ? current_time( 'timestamp' ) : time();
+        $cutoff_ts       = strtotime( '-18 months', $now_ts );
+        $cutoff_ymd      = ( false !== $cutoff_ts ) ? gmdate( 'Y-m-d', $cutoff_ts ) : gmdate( 'Y-m-d', $now_ts - ( 548 * DAY_IN_SECONDS ) );
 
-        $is_within_18_months = function( $item ) use ( $cutoff_ts ) {
-            if ( ! is_array( $item ) || false === $cutoff_ts ) {
-                return false;
-            }
-            $date_candidates = array(
-                isset( $item['created_at'] ) ? (string) $item['created_at'] : '',
-                isset( $item['updated_at'] ) ? (string) $item['updated_at'] : '',
-                isset( $item['saved_at'] ) ? (string) $item['saved_at'] : '',
-            );
-            foreach ( $date_candidates as $raw_dt ) {
-                $trimmed_dt = trim( $raw_dt );
-                if ( $trimmed_dt === '' || strpos( $trimmed_dt, '0000-00-00' ) === 0 ) {
-                    continue;
-                }
-                $ts = strtotime( $trimmed_dt );
-                if ( false !== $ts ) {
-                    return ( $ts >= $cutoff_ts );
-                }
-            }
-            return false;
-        };
-
-        // 1. Primary Query: Scores table (wp_sywat_scores) with 18-month rolling window
-        $scores_table = $wpdb->prefix . 'sywat_scores';
-        if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $scores_table ) ) === $scores_table ) {
-            $query = "
-                SELECT 
-                    TRIM(name) AS name,
-                    TRIM(name) AS full_name,
-                    TRIM(division) AS division,
-                    TRIM(gender) AS gender,
-                    TRIM(style) AS style,
-                    MAX(phone) AS phone,
-                    MAX(created_at) AS last_shot
-                FROM {$scores_table}
-                WHERE created_at >= DATE_SUB(NOW(), INTERVAL 18 MONTH)
-                  AND name IS NOT NULL AND name != ''
-                  AND division IS NOT NULL AND division != '' AND division != 'No Show'
-                  AND style IS NOT NULL AND style != '' AND style != 'No Show'
-                GROUP BY LOWER(TRIM(name)), LOWER(TRIM(division)), LOWER(TRIM(gender)), LOWER(TRIM(style))
-                ORDER BY last_shot DESC
-            ";
-            $db_results = $wpdb->get_results( $query, ARRAY_A );
-            if ( is_array( $db_results ) ) {
-                foreach ( $db_results as $r ) {
-                    $div_rec   = $has_div_res ? sywat_results_resolve_division_record( $r['division'] ) : null;
-                    $style_rec = $has_style_res ? sywat_results_resolve_style_record( $r['style'] ) : null;
-                    $norm_div  = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : trim( $r['division'] );
-                    $norm_sty  = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : trim( $r['style'] );
-                    $norm_gen  = trim( $r['gender'] );
-
-                    $key = strtolower( trim( $r['name'] ) . '___' . $norm_div . '___' . $norm_gen . '___' . $norm_sty );
-                    if ( ! isset( $seen_keys[ $key ] ) ) {
-                        $seen_keys[ $key ] = true;
-                        $shooters[]        = array(
-                            'name'      => trim( $r['name'] ),
-                            'full_name' => trim( $r['full_name'] ),
-                            'division'  => $norm_div,
-                            'gender'    => $norm_gen,
-                            'style'     => $norm_sty,
-                            'phone'     => isset( $r['phone'] ) ? trim( $r['phone'] ) : '',
-                        );
+        // Build O(1) active shooting style whitelist so retired styles never surface as Check-In suggestions
+        $inactive_styles = array();
+        if ( function_exists( 'sywat_get_shooting_styles' ) ) {
+            $all_styles = sywat_get_shooting_styles( true );
+            if ( is_array( $all_styles ) ) {
+                foreach ( $all_styles as $st_rec ) {
+                    if ( is_array( $st_rec ) && isset( $st_rec['status'] ) && $st_rec['status'] !== 'active' && ! empty( $st_rec['label'] ) ) {
+                        $inactive_styles[ strtolower( trim( (string) $st_rec['label'] ) ) ] = true;
                     }
                 }
             }
         }
 
-        // 2. Secondary Source: Active tournament registration records within 18-month rolling window
-        if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
-            $active_records = sywat_reg_store_get_all_active_records();
-            if ( is_array( $active_records ) ) {
-                foreach ( $active_records as $reg ) {
-                    if ( ! is_array( $reg ) || empty( $reg['name'] ) || ! $is_within_18_months( $reg ) ) {
-                        continue;
+        // 1. Build O(1) map of tournaments whose actual competition date falls within the 18-month rolling window
+        $all_tournaments    = get_option( 'sywat_tournaments_list', array() );
+        $seasons_map        = function_exists( 'sywat_get_seasons' ) ? sywat_get_seasons() : get_option( 'sywat_seasons_list', array() );
+        $eligible_slug_date = array();
+        $excluded_slugs     = array();
+
+        if ( is_array( $all_tournaments ) ) {
+            foreach ( $all_tournaments as $t_name => $t_data ) {
+                $t_slug = sanitize_title( (string) $t_name );
+                if ( $t_slug === '' ) {
+                    continue;
+                }
+
+                $comp_ymd = '';
+                if ( is_array( $t_data ) ) {
+                    $raw_end   = ! empty( $t_data['end_date'] ) ? trim( (string) $t_data['end_date'] ) : '';
+                    $raw_start = ! empty( $t_data['start_date'] ) ? trim( (string) $t_data['start_date'] ) : '';
+                    $candidate = ( $raw_end !== '' && strpos( $raw_end, '0000' ) !== 0 ) ? $raw_end : $raw_start;
+
+                    if ( $candidate !== '' && strpos( $candidate, '0000' ) !== 0 ) {
+                        $parsed_ts = strtotime( $candidate );
+                        if ( false !== $parsed_ts ) {
+                            $comp_ymd = gmdate( 'Y-m-d', $parsed_ts );
+                        }
                     }
-                    $name     = trim( (string) $reg['name'] );
-                    $division = isset( $reg['division'] ) ? trim( (string) $reg['division'] ) : '';
-                    $gender   = isset( $reg['gender'] ) ? trim( (string) $reg['gender'] ) : '';
-                    $style    = isset( $reg['style'] ) ? trim( (string) $reg['style'] ) : '';
-                    $phone    = isset( $reg['phone'] ) ? trim( (string) $reg['phone'] ) : '';
 
-                    if ( empty( $name ) || empty( $style ) || empty( $division ) || strcasecmp( $division, 'No Show' ) === 0 || strcasecmp( $style, 'No Show' ) === 0 ) {
-                        continue;
-                    }
-
-                    $div_rec   = $has_div_res ? sywat_results_resolve_division_record( $division ) : null;
-                    $style_rec = $has_style_res ? sywat_results_resolve_style_record( $style ) : null;
-                    $norm_div  = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : $division;
-                    $norm_sty  = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : $style;
-
-                    $key = strtolower( $name . '___' . $norm_div . '___' . $gender . '___' . $norm_sty );
-                    if ( ! isset( $seen_keys[ $key ] ) ) {
-                        $seen_keys[ $key ] = true;
-                        $shooters[]        = array(
-                            'name'      => $name,
-                            'full_name' => $name,
-                            'division'  => $norm_div,
-                            'gender'    => $gender,
-                            'style'     => $norm_sty,
-                            'phone'     => $phone,
-                        );
+                    // Fallback to season end_date / start_date if individual event date was omitted
+                    if ( $comp_ymd === '' && is_array( $seasons_map ) ) {
+                        $s_key = ! empty( $t_data['season_slug'] ) ? (string) $t_data['season_slug'] : ( ! empty( $t_data['season'] ) ? (string) $t_data['season'] : '' );
+                        if ( $s_key !== '' && isset( $seasons_map[ $s_key ] ) && is_array( $seasons_map[ $s_key ] ) ) {
+                            $s_cand = ! empty( $seasons_map[ $s_key ]['end_date'] )
+                                ? (string) $seasons_map[ $s_key ]['end_date']
+                                : ( ! empty( $seasons_map[ $s_key ]['start_date'] ) ? (string) $seasons_map[ $s_key ]['start_date'] : '' );
+                            if ( $s_cand !== '' ) {
+                                $s_ts = strtotime( $s_cand );
+                                if ( false !== $s_ts ) {
+                                    $comp_ymd = gmdate( 'Y-m-d', $s_ts );
+                                }
+                            }
+                        }
                     }
                 }
+
+                if ( $comp_ymd !== '' ) {
+                    if ( $comp_ymd >= $cutoff_ymd ) {
+                        $eligible_slug_date[ $t_slug ] = $comp_ymd;
+                    } else {
+                        $excluded_slugs[ $t_slug ] = true;
+                    }
+                } elseif ( ! is_array( $t_data ) || empty( $t_data['historical_import'] ) ) {
+                    // Active non-historical tournament without an explicit date remains eligible if row timestamp is within 18 months
+                    $eligible_slug_date[ $t_slug ] = '';
+                } else {
+                    $excluded_slugs[ $t_slug ] = true;
+                }
             }
-        } else {
-            $opt_results = $wpdb->get_results(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\_hist\_%'"
+        }
+
+        // Helper closure: normalize, validate, and deduplicate a single candidate shooter row in memory
+        $ingest_candidate = function( $raw_name, $raw_div, $raw_gen, $raw_sty, $raw_type, $raw_phone, $comp_ymd ) use (
+            &$shooters,
+            &$seen_keys,
+            $has_div_res,
+            $has_style_res,
+            $has_clean_name,
+            $has_norm_fl,
+            $has_match_keys,
+            $inactive_styles
+        ) {
+            $name_str  = trim( (string) $raw_name );
+            $div_str   = trim( (string) $raw_div );
+            $gen_str   = trim( (string) $raw_gen );
+            $style_str = trim( (string) $raw_sty );
+            $type_str  = trim( (string) $raw_type );
+
+            if ( $name_str === '' || $div_str === '' || $style_str === '' ) {
+                return;
+            }
+
+            if (
+                strcasecmp( $div_str, 'No Show' ) === 0 ||
+                strcasecmp( $style_str, 'No Show' ) === 0 ||
+                strcasecmp( $type_str, 'No Show' ) === 0 ||
+                strcasecmp( $style_str, 'Guest' ) === 0 ||
+                strcasecmp( $type_str, 'Guest' ) === 0 ||
+                stripos( $name_str, '[guest]' ) !== false
+            ) {
+                return;
+            }
+
+            if ( $has_clean_name ) {
+                $name_str = sywat_results_clean_archer_name( $name_str );
+            }
+            if ( $has_norm_fl ) {
+                $name_str = sywat_normalize_name_first_last( $name_str );
+            }
+            $name_str = trim( preg_replace( '/\[.*?\]/', '', $name_str ) );
+            if ( $name_str === '' ) {
+                return;
+            }
+
+            $div_rec   = $has_div_res ? sywat_results_resolve_division_record( $div_str ) : null;
+            $style_rec = $has_style_res ? sywat_results_resolve_style_record( $style_str ) : null;
+
+            // Skip shooting styles that have been retired/deactivated in Shooting Styles Manager
+            if ( is_array( $style_rec ) && isset( $style_rec['status'] ) && $style_rec['status'] !== 'active' ) {
+                return;
+            }
+
+            $norm_div = ( is_array( $div_rec ) && ! empty( $div_rec['label'] ) ) ? trim( (string) $div_rec['label'] ) : $div_str;
+            $norm_sty = ( is_array( $style_rec ) && ! empty( $style_rec['label'] ) ) ? trim( (string) $style_rec['label'] ) : $style_str;
+
+            if ( strcasecmp( $norm_sty, 'Guest' ) === 0 || isset( $inactive_styles[ strtolower( $norm_sty ) ] ) ) {
+                return;
+            }
+
+            $norm_gen = '';
+            if ( $gen_str !== '' && strcasecmp( $gen_str, 'No Show' ) !== 0 ) {
+                $g_low    = strtolower( $gen_str );
+                $norm_gen = ( strpos( $g_low, 'f' ) === 0 ) ? 'Female' : ( ( strpos( $g_low, 'm' ) === 0 ) ? 'Male' : $gen_str );
+            }
+
+            $id_key = $has_match_keys
+                ? sywat_normalize_archer_match_keys( $name_str )['exact']
+                : strtolower( preg_replace( '/[[:space:]]+/', ' ', $name_str ) );
+            if ( $id_key === '' ) {
+                return;
+            }
+
+            $dedup_key = strtolower( $id_key . '___' . $norm_div . '___' . $norm_gen . '___' . $norm_sty );
+            if ( isset( $seen_keys[ $dedup_key ] ) ) {
+                return;
+            }
+            $seen_keys[ $dedup_key ] = true;
+
+            $shooters[] = array(
+                'name'       => $name_str,
+                'full_name'  => $name_str,
+                'division'   => $norm_div,
+                'gender'     => $norm_gen,
+                'style'      => $norm_sty,
+                'phone'      => trim( (string) $raw_phone ),
+                'last_shot'  => $comp_ymd,
             );
+        };
 
-            if ( is_array( $opt_results ) ) {
-                foreach ( $opt_results as $row ) {
-                    $reg = maybe_unserialize( $row->option_value );
-                    if ( is_array( $reg ) && ! empty( $reg['name'] ) && $is_within_18_months( $reg ) ) {
-                        $name     = trim( $reg['name'] );
-                        $division = isset( $reg['division'] ) ? trim( $reg['division'] ) : '';
-                        $gender   = isset( $reg['gender'] ) ? trim( $reg['gender'] ) : '';
-                        $style    = isset( $reg['style'] ) ? trim( $reg['style'] ) : '';
-                        $phone    = isset( $reg['phone'] ) ? trim( $reg['phone'] ) : '';
+        // 2. Primary Source: Set-based indexed InnoDB query scoped strictly to <18-month tournament slugs
+        $use_innodb = function_exists( 'sywat_reg_store_ensure_ready' ) && function_exists( 'sywat_reg_store_table_name' ) && sywat_reg_store_ensure_ready();
 
-                        // Require complete profiles only (must have name, division, and style)
-                        if ( empty( $name ) || empty( $style ) || empty( $division ) || strcasecmp( $division, 'No Show' ) === 0 || strcasecmp( $style, 'No Show' ) === 0 ) {
+        if ( $use_innodb ) {
+            if ( empty( $eligible_slug_date ) ) {
+                return $shooters;
+            }
+
+            // Sort eligible tournament slugs newest competition date first so most recent profiles win deduplication order
+            arsort( $eligible_slug_date );
+            $slug_list    = array_keys( $eligible_slug_date );
+            $placeholders = implode( ', ', array_fill( 0, count( $slug_list ), '%s' ) );
+            $reg_table    = sywat_reg_store_table_name();
+
+            $sql = "
+                SELECT tournament_slug, archer_name, division, gender, style, status, checked_in, score, x_count, is_inc, updated_at, record_json
+                FROM {$reg_table}
+                WHERE tournament_slug IN ({$placeholders})
+                  AND is_deleted = 0
+                  AND archer_name != ''
+                  AND division != ''
+                  AND style != ''
+                ORDER BY updated_at DESC, id DESC
+            ";
+
+            $rows = $wpdb->get_results( $wpdb->prepare( $sql, $slug_list ) );
+            if ( is_array( $rows ) ) {
+                // Sort fetched rows by their tournament's actual competition date descending
+                usort( $rows, function( $a, $b ) use ( $eligible_slug_date ) {
+                    $da = isset( $eligible_slug_date[ $a->tournament_slug ] ) ? $eligible_slug_date[ $a->tournament_slug ] : '';
+                    $db = isset( $eligible_slug_date[ $b->tournament_slug ] ) ? $eligible_slug_date[ $b->tournament_slug ] : '';
+                    if ( $da !== $db ) {
+                        return strcmp( $db, $da );
+                    }
+                    return strcmp( (string) $b->updated_at, (string) $a->updated_at );
+                } );
+
+                foreach ( $rows as $row ) {
+                    $status_str = trim( (string) $row->status );
+                    if ( strcasecmp( $status_str, 'Cancelled' ) === 0 || strcasecmp( $status_str, 'Waitlist' ) === 0 ) {
+                        continue;
+                    }
+
+                    $t_slug   = (string) $row->tournament_slug;
+                    $comp_ymd = isset( $eligible_slug_date[ $t_slug ] ) ? $eligible_slug_date[ $t_slug ] : '';
+
+                    // If tournament had no explicit start/end date, enforce 18-month check on row updated_at
+                    if ( $comp_ymd === '' ) {
+                        $row_ts = ! empty( $row->updated_at ) ? strtotime( (string) $row->updated_at ) : false;
+                        if ( false === $row_ts || $row_ts < $cutoff_ts ) {
                             continue;
                         }
+                        $comp_ymd = gmdate( 'Y-m-d', $row_ts );
+                    }
 
-                        $div_rec   = $has_div_res ? sywat_results_resolve_division_record( $division ) : null;
-                        $style_rec = $has_style_res ? sywat_results_resolve_style_record( $style ) : null;
-                        $norm_div  = ( $div_rec && ! empty( $div_rec['label'] ) ) ? $div_rec['label'] : $division;
-                        $norm_sty  = ( $style_rec && ! empty( $style_rec['label'] ) ) ? $style_rec['label'] : $style;
+                    $decoded  = ! empty( $row->record_json ) ? json_decode( (string) $row->record_json, true ) : null;
+                    $raw_type = ( is_array( $decoded ) && isset( $decoded['type'] ) ) ? (string) $decoded['type'] : '';
+                    $phone    = ( is_array( $decoded ) && isset( $decoded['phone'] ) ) ? (string) $decoded['phone'] : '';
+                    $r_name   = ( is_array( $decoded ) && ! empty( $decoded['name'] ) ) ? (string) $decoded['name'] : (string) $row->archer_name;
+                    $r_div    = ( is_array( $decoded ) && ! empty( $decoded['division'] ) ) ? (string) $decoded['division'] : (string) $row->division;
+                    $r_gen    = ( is_array( $decoded ) && ! empty( $decoded['gender'] ) ) ? (string) $decoded['gender'] : (string) $row->gender;
+                    $r_sty    = ( is_array( $decoded ) && ! empty( $decoded['style'] ) ) ? (string) $decoded['style'] : (string) $row->style;
 
-                        $key = strtolower( $name . '___' . $norm_div . '___' . $gender . '___' . $norm_sty );
-                        if ( ! isset( $seen_keys[ $key ] ) ) {
-                            $seen_keys[ $key ] = true;
-                            $shooters[]        = array(
-                                'name'      => $name,
-                                'full_name' => $name,
-                                'division'  => $norm_div,
-                                'gender'    => $gender,
-                                'style'     => $norm_sty,
-                                'phone'     => $phone,
-                            );
+                    $ingest_candidate( $r_name, $r_div, $r_gen, $r_sty, $raw_type, $phone, $comp_ymd );
+                }
+            }
+
+            return $shooters;
+        }
+
+        // 3. Legacy Fallback (Only when InnoDB registrations store is unavailable): scoped wp_options read
+        if ( ! empty( $eligible_slug_date ) ) {
+            arsort( $eligible_slug_date );
+            $like_clauses = array();
+            $like_params  = array();
+            $prefix_dates = array();
+
+            foreach ( $eligible_slug_date as $t_slug => $c_ymd ) {
+                $pfx                  = 'sywat_t_' . $t_slug . '_';
+                $prefix_dates[ $pfx ] = $c_ymd;
+                $like_clauses[]       = 'option_name LIKE %s';
+                $like_params[]        = $wpdb->esc_like( $pfx ) . '%';
+            }
+
+            uksort( $prefix_dates, function( $a, $b ) {
+                return strlen( $b ) <=> strlen( $a );
+            } );
+
+            $opt_sql     = "SELECT option_name, option_value FROM {$wpdb->options} WHERE " . implode( ' OR ', $like_clauses );
+            $opt_results = $wpdb->get_results( $wpdb->prepare( $opt_sql, $like_params ) );
+
+            if ( is_array( $opt_results ) ) {
+                foreach ( $opt_results as $opt_row ) {
+                    $reg = maybe_unserialize( $opt_row->option_value );
+                    if ( ! is_array( $reg ) || empty( $reg['name'] ) ) {
+                        continue;
+                    }
+
+                    $status_val = isset( $reg['status'] ) ? trim( (string) $reg['status'] ) : '';
+                    if ( strcasecmp( $status_val, 'Cancelled' ) === 0 || strcasecmp( $status_val, 'Waitlist' ) === 0 ) {
+                        continue;
+                    }
+
+                    $comp_ymd = '';
+                    $opt_name = (string) $opt_row->option_name;
+                    foreach ( $prefix_dates as $pfx => $c_ymd ) {
+                        if ( strpos( $opt_name, $pfx ) === 0 ) {
+                            $comp_ymd = $c_ymd;
+                            break;
                         }
                     }
+
+                    if ( $comp_ymd === '' ) {
+                        $raw_dt = ! empty( $reg['created_at'] ) ? (string) $reg['created_at'] : ( ! empty( $reg['updated_at'] ) ? (string) $reg['updated_at'] : '' );
+                        $dt_ts  = $raw_dt !== '' ? strtotime( $raw_dt ) : false;
+                        if ( false === $dt_ts || $dt_ts < $cutoff_ts ) {
+                            continue;
+                        }
+                        $comp_ymd = gmdate( 'Y-m-d', $dt_ts );
+                    }
+
+                    $ingest_candidate(
+                        $reg['name'],
+                        isset( $reg['division'] ) ? $reg['division'] : '',
+                        isset( $reg['gender'] ) ? $reg['gender'] : '',
+                        isset( $reg['style'] ) ? $reg['style'] : '',
+                        isset( $reg['type'] ) ? $reg['type'] : '',
+                        isset( $reg['phone'] ) ? $reg['phone'] : '',
+                        $comp_ymd
+                    );
                 }
             }
         }
