@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Action Handlers & POST Request Router for Tournaments and Seasons
  * Path: includes/tournaments/tournament-actions.php
- * Description: Handles tournament/season POST actions, persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with set-based InnoDB registration/lock index remapping, preserves tournament keys/metadata during capacity edits, removes cross-shop global sywat_current_tournament / sywat_line_config overwrites, and safely migrates or purges registrations via set-based InnoDB store helpers.
+ * Description: Handles tournament/season POST actions with granular server-side sywat_can_create_import_tournaments() enforcement on creating new tournaments, bulk schedule imports, and deleting tournaments (while allowing Shop Managers to edit their own existing events), persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with set-based InnoDB registration/lock index remapping, preserves tournament keys/metadata during capacity edits, uses canonical 4-tier shop-ID resolution across overlap checks and re-sequencing, removes cross-shop global sywat_current_tournament / sywat_line_config overwrites, and safely migrates or purges registrations via set-based InnoDB store helpers.
  * Compliance: Pure action layer — zero HTML echo at include time, zero cross-shop global option writes, set-based InnoDB rename/batch/delete delegation, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.20.0
+ * Version: 7.21.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -79,6 +79,10 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
     function sywat_handle_tournament_post_actions( &$tournaments, &$active_tournaments, &$registrations, $can_manage_seasons, $user_shop_id ) {
         $notice = '';
         $action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
+
+        $can_create_import_tournaments = function_exists( 'sywat_can_create_import_tournaments' )
+            ? sywat_can_create_import_tournaments()
+            : $can_manage_seasons;
 
         // Action: Register Shooter Intake Form
         if ( $action === 'register_shooter' && function_exists( 'sywat_handle_register_shooter' ) ) {
@@ -225,6 +229,10 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
         // Action: Upload & Stage Bulk Schedule File (.xlsx or .csv)
         if ( $action === 'import_schedule_file' ) {
+            if ( ! $can_create_import_tournaments ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to bulk import tournament schedules.</div>';
+            }
+
             check_admin_referer( 'sywat_import_schedule_nonce', 'sywat_import_schedule_nonce' );
 
             if ( empty( $_FILES['schedule_file']['tmp_name'] ) ) {
@@ -248,6 +256,10 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
         // Action: Confirm & Execute Bulk Schedule Creation (Hub OFF by Default)
         if ( $action === 'confirm_schedule_import' ) {
+            if ( ! $can_create_import_tournaments ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to bulk import tournament schedules.</div>';
+            }
+
             check_admin_referer( 'sywat_confirm_schedule_nonce', 'sywat_confirm_schedule_nonce' );
 
             $transient_key = 'sywat_pending_schedule_import_' . get_current_user_id();
@@ -560,8 +572,14 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
         // Action: Save / Edit Tournament Config
         if ( $action === 'save_tournament' ) {
-            $old_name    = isset( $_POST['original_tournament_name'] ) ? sanitize_text_field( wp_unslash( $_POST['original_tournament_name'] ) ) : '';
-            $t_name      = isset( $_POST['tournament_name'] ) ? sanitize_text_field( wp_unslash( $_POST['tournament_name'] ) ) : '';
+            $old_name = isset( $_POST['original_tournament_name'] ) ? sanitize_text_field( wp_unslash( $_POST['original_tournament_name'] ) ) : '';
+
+            // Creating a brand-new tournament requires create_import_tournaments; editing an existing event is permitted for manage_tournaments
+            if ( empty( $old_name ) && ! $can_create_import_tournaments ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to create new tournaments.</div>';
+            }
+
+            $t_name = isset( $_POST['tournament_name'] ) ? sanitize_text_field( wp_unslash( $_POST['tournament_name'] ) ) : '';
             if ( empty( $t_name ) && ! empty( $old_name ) ) {
                 $t_name = $old_name;
             }
@@ -576,9 +594,19 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
             $tfaa_event_id = isset( $_POST['tfaa_event_id'] ) ? sanitize_text_field( trim( wp_unslash( $_POST['tfaa_event_id'] ) ) ) : '';
 
+            $all_shops = function_exists( 'sywat_get_shops' )
+                ? sywat_get_shops()
+                : ( function_exists( 'sywat_get_all_shops' ) ? sywat_get_all_shops() : get_option( 'sywat_shops_list', array() ) );
+            if ( ! is_array( $all_shops ) ) {
+                $all_shops = array();
+            }
+
             $assigned_shop_id = $can_manage_seasons && isset( $_POST['shop_id'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_id'] ) ) : $user_shop_id;
             if ( empty( $assigned_shop_id ) ) {
                 $assigned_shop_id = $user_shop_id;
+            }
+            if ( $assigned_shop_id !== '' && function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+                $assigned_shop_id = sywat_resolve_canonical_shop_id( $assigned_shop_id, $all_shops );
             }
 
             // Capture existing record attributes before save so capacity/URL edits never wipe metadata or trigger unwanted re-sequencing
@@ -586,7 +614,9 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             $existing_record = ( isset( $tournaments[ $lookup_handle ] ) && is_array( $tournaments[ $lookup_handle ] ) ) ? $tournaments[ $lookup_handle ] : array();
             $existing_lines  = ( isset( $existing_record['lines'] ) && is_array( $existing_record['lines'] ) ) ? $existing_record['lines'] : array();
             $orig_start_date = isset( $existing_record['start_date'] ) ? $existing_record['start_date'] : '';
-            $orig_shop_id    = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $existing_record ) : ( isset( $existing_record['shop_id'] ) ? $existing_record['shop_id'] : '' );
+            $orig_shop_id    = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $existing_record, $lookup_handle, $all_shops )
+                : ( isset( $existing_record['shop_id'] ) ? $existing_record['shop_id'] : '' );
             $orig_season     = function_exists( 'sywat_get_tournament_season_slug' ) ? sywat_get_tournament_season_slug( $existing_record ) : ( isset( $existing_record['season_slug'] ) ? $existing_record['season_slug'] : '' );
 
             // Resolve Offered Round / Pricing Format(s) for this Tournament
@@ -621,7 +651,6 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                 : array();
 
             // Resolve shop name metadata from master shop list
-            $all_shops          = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : ( function_exists( 'sywat_get_all_shops' ) ? sywat_get_all_shops() : get_option( 'sywat_shops', get_option( 'sywat_shops_list', array() ) ) );
             $resolved_shop_name = '';
             if ( ! empty( $assigned_shop_id ) && isset( $all_shops[ $assigned_shop_id ] ) && is_array( $all_shops[ $assigned_shop_id ] ) ) {
                 $s_info             = $all_shops[ $assigned_shop_id ];
@@ -672,7 +701,9 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
                     continue;
                 }
 
-                $ex_shop_id   = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $ex_data ) : ( isset( $ex_data['shop_id'] ) ? $ex_data['shop_id'] : '' );
+                $ex_shop_id   = function_exists( 'sywat_get_tournament_shop_id' )
+                    ? sywat_get_tournament_shop_id( $ex_data, $ex_key, $all_shops )
+                    : ( isset( $ex_data['shop_id'] ) ? $ex_data['shop_id'] : '' );
                 $ex_shop_name = isset( $ex_data['shop_name'] ) ? strtolower( trim( $ex_data['shop_name'] ) ) : ( isset( $ex_data['official_shop_name'] ) ? strtolower( trim( $ex_data['official_shop_name'] ) ) : '' );
 
                 $is_same_shop = ( ! empty( $assigned_shop_id ) && $ex_shop_id === $assigned_shop_id )
@@ -996,9 +1027,16 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
         // Action: Delete Tournament
         if ( $action === 'delete_tournament' ) {
+            if ( ! $can_create_import_tournaments ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to delete tournaments.</div>';
+            }
+
             $del_tournament = sanitize_text_field( wp_unslash( $_POST['tournament_name'] ) );
             if ( isset( $tournaments[ $del_tournament ] ) ) {
-                $del_shop_id     = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $tournaments[ $del_tournament ] ) : '';
+                $all_shops       = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array();
+                $del_shop_id     = function_exists( 'sywat_get_tournament_shop_id' )
+                    ? sywat_get_tournament_shop_id( $tournaments[ $del_tournament ], $del_tournament, $all_shops )
+                    : '';
                 $del_season_slug = function_exists( 'sywat_get_tournament_season_slug' ) ? sywat_get_tournament_season_slug( $tournaments[ $del_tournament ] ) : '';
                 $del_is_hist     = ! empty( $tournaments[ $del_tournament ]['historical_import'] );
 
