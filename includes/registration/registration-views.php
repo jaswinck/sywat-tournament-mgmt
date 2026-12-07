@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Views Renderer
  * Path: includes/registration/registration-views.php
- * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops) and URL-encoded sticky tournament carryover across desk tabs (preserving "&" in tournament titles), excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations via shop-scoped indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized without view-layer option queries, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops), canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, URL-encoded sticky tournament carryover across desk tabs (preserving "&" in tournament titles), excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
  * Compliance: Pure view/orchestration layer — zero output at include time, zero inline styles, zero inline JS event handlers (delegated data-sywat-action attributes), shop-scoped indexed InnoDB reads, single-pass O(R) line stats computation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.1
+ * Version: 7.5.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -24,18 +24,23 @@ if ( ! defined( 'ABSPATH' ) ) {
  * 4. Nearest upcoming tournament overall
  * 5. First tournament alphabetically (A–Z)
  *
- * @param array  $scoped_tournaments  Shop-scoped tournaments array (name => config).
- * @param string $requested_tourn     Unslashed requested tournament name from GET/POST.
- * @param string $user_shop_id        Current user's assigned shop ID.
- * @return array                      Associative array with 'ordered' (name => label) and 'selected' (string).
+ * @param array  $scoped_tournaments Shop-scoped tournaments array (name => config).
+ * @param string $requested_tourn    Unslashed requested tournament name from GET/POST.
+ * @param string $user_shop_id       Current user's canonical assigned shop ID.
+ * @param array  $all_shops          Optional pre-fetched shops directory map.
+ * @return array                     Associative array with 'ordered' (name => label) and 'selected' (string).
  */
 if ( ! function_exists( 'sywat_registration_build_tournament_dropdown' ) ) {
-    function sywat_registration_build_tournament_dropdown( $scoped_tournaments, $requested_tourn, $user_shop_id ) {
+    function sywat_registration_build_tournament_dropdown( $scoped_tournaments, $requested_tourn, $user_shop_id, $all_shops = array() ) {
         if ( empty( $scoped_tournaments ) || ! is_array( $scoped_tournaments ) ) {
             return array(
                 'ordered'  => array(),
                 'selected' => '',
             );
+        }
+
+        if ( ! is_array( $all_shops ) ) {
+            $all_shops = array();
         }
 
         // Identify active season slugs/names so archived season events do not clutter the dropdown
@@ -135,7 +140,7 @@ if ( ! function_exists( 'sywat_registration_build_tournament_dropdown' ) ) {
                 foreach ( $sorted_keys as $k ) {
                     if ( in_array( $k, $active_hubs, true ) ) {
                         $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
-                            ? (string) sywat_get_tournament_shop_id( $pool[ $k ] )
+                            ? (string) sywat_get_tournament_shop_id( $pool[ $k ], $k, $all_shops )
                             : ( isset( $pool[ $k ]['shop_id'] ) ? (string) $pool[ $k ]['shop_id'] : '' );
                         if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
                             $selected_tournament = $k;
@@ -179,7 +184,7 @@ if ( ! function_exists( 'sywat_registration_build_tournament_dropdown' ) ) {
                 if ( ! empty( $s_date ) && $s_date >= $today_ymd ) {
                     $any_upcoming[ $k ] = $s_date;
                     $t_shop             = function_exists( 'sywat_get_tournament_shop_id' )
-                        ? (string) sywat_get_tournament_shop_id( $pool[ $k ] )
+                        ? (string) sywat_get_tournament_shop_id( $pool[ $k ], $k, $all_shops )
                         : ( isset( $pool[ $k ]['shop_id'] ) ? (string) $pool[ $k ]['shop_id'] : '' );
                     if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
                         $shop_upcoming[ $k ] = $s_date;
@@ -245,7 +250,15 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
         $can_access_desk        = function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk();
         $can_edit_scores        = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
 
-        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : 'shop_ccr';
+        $all_shops = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array();
+        if ( ! is_array( $all_shops ) ) {
+            $all_shops = array();
+        }
+
+        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+        if ( $user_shop_id !== '' && function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+            $user_shop_id = sywat_resolve_canonical_shop_id( $user_shop_id, $all_shops );
+        }
 
         $tournaments = get_option( 'sywat_tournaments_list', array() );
         if ( ! is_array( $tournaments ) ) {
@@ -262,20 +275,22 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
             $requested_tourn = sanitize_text_field( wp_unslash( $_GET['view_tournament'] ) );
         }
 
-        // Scope Tournaments to User's Assigned Shop (excluding historical_import archives unless explicitly requested)
+        // Scope Tournaments to User's Canonical Assigned Shop (excluding historical_import archives unless explicitly requested)
         $scoped_tournaments = array();
         foreach ( $tournaments as $t_name => $t_data ) {
             $is_explicitly_requested = ( $requested_tourn !== '' && strcasecmp( $t_name, $requested_tourn ) === 0 );
             if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) && ! $is_explicitly_requested ) {
                 continue;
             }
-            $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( $can_view_all_shops || $t_shop === $user_shop_id ) {
+            $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+            if ( $can_view_all_shops || ( $user_shop_id !== '' && $t_shop === $user_shop_id ) ) {
                 $scoped_tournaments[ $t_name ] = $t_data;
             }
         }
 
-        $dropdown_data       = sywat_registration_build_tournament_dropdown( $scoped_tournaments, $requested_tourn, $user_shop_id );
+        $dropdown_data       = sywat_registration_build_tournament_dropdown( $scoped_tournaments, $requested_tourn, $user_shop_id, $all_shops );
         $ordered_tournaments = $dropdown_data['ordered'];
         $selected_tournament = $dropdown_data['selected'];
 
@@ -294,14 +309,13 @@ if ( ! function_exists( 'sywat_render_registration_desk' ) ) {
 
         $active_t_slug = sanitize_title( $selected_tournament );
 
-        // Shop-scoped indexed InnoDB query for active tournament registrations (with legacy wp_options fallback)
+        // Indexed InnoDB query strictly for the verified scoped tournament (with legacy wp_options fallback)
         $registrations = array();
-        if ( ! empty( $active_t_slug ) ) {
+        if ( ! empty( $active_t_slug ) && isset( $scoped_tournaments[ $selected_tournament ] ) ) {
             if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
                 $registrations = sywat_reg_store_get_tournament_records(
                     $selected_tournament,
                     array(
-                        'shop_id'            => ! $can_view_all_shops ? $user_shop_id : '',
                         'exclude_historical' => true,
                     )
                 );
