@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Data Access & Metric Engine
  * Path: includes/scores/scores-data.php
- * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities via the Roles Manager (including view_all_shops, lock_unlock_lines, and export_scores_csv), applies canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, filters tournaments to active-season and non-historical events (excluding archived historical_import records), queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), derives the tournament scores map in memory without redundant queries, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters.
+ * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities via the Roles Manager (including view_all_shops, lock_unlock_lines, and export_scores_csv), applies canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, filters tournaments to active-season and non-historical events (excluding archived historical_import records), queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), derives the tournament scores map in memory without redundant queries, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters (with retired Volunteer Hub lookups removed).
  * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.1
+ * Version: 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -34,8 +34,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *     active_t_slug: string,
  *     locks_key: string,
  *     locked_lines: array,
- *     current_view_locked: bool,
- *     is_hub_enabled: bool
+ *     current_view_locked: bool
  * }
  */
 if ( ! function_exists( 'sywat_scores_get_context' ) ) {
@@ -219,12 +218,6 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
         }
         $current_view_locked = ( $selected_line_idx !== 'all' && ! empty( $locked_lines[ $selected_line_idx ] ) );
 
-        $active_hubs = get_option( 'sywat_active_tournaments', array() );
-        if ( ! is_array( $active_hubs ) ) {
-            $active_hubs = array();
-        }
-        $is_hub_enabled = ( ! empty( $selected_tournament ) && in_array( $selected_tournament, $active_hubs, true ) );
-
         return array(
             'can_edit'               => $can_edit,
             'is_admin'               => $is_admin,
@@ -244,7 +237,6 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
             'locks_key'              => $locks_key,
             'locked_lines'           => $locked_lines,
             'current_view_locked'    => $current_view_locked,
-            'is_hub_enabled'         => $is_hub_enabled,
         );
     }
 }
