@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Views Renderer
  * Path: includes/registration/registration-views.php
- * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops), canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, URL-encoded sticky tournament carryover across desk tabs (preserving "&" in tournament titles), excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand.
+ * Description: Renders the [sywat_register] Registration Desk portal with role-gated capability checks (including view_all_shops), canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, URL-encoded sticky tournament carryover across desk tabs (preserving "&" in tournament titles), excludes archived historical_import TFAA records from active tournament dropdowns, persists sticky tournament selection across desk portals, queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), computes single-pass O(R) per-line capacity and waitlist metrics ($line_stats) after POST action execution so Current Line Slot Usage and the multi-line intake matrix stay strictly synchronized, renders the header Bulk Upload trigger and top-level Import Modal (#sywat_import_modal), dispatches waitlist modal POST actions, and renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand (with retired Volunteer Hub lookups removed).
  * Compliance: Pure view/orchestration layer — zero output at include time, zero inline styles, zero inline JS event handlers (delegated data-sywat-action attributes), shop-scoped indexed InnoDB reads, single-pass O(R) line stats computation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.2
+ * Version: 7.5.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Priority order when no explicit tournament is requested:
  * 1. User's last-selected tournament (sywat_desk_selected_tournament user meta)
- * 2. Active Volunteer Hub tournament (user's shop first, then any shop) or sywat_current_tournament
+ * 2. Global active tournament (sywat_current_tournament)
  * 3. Nearest upcoming tournament belonging to the user's assigned shop
  * 4. Nearest upcoming tournament overall
  * 5. First tournament alphabetically (A–Z)
@@ -132,31 +132,7 @@ if ( ! function_exists( 'sywat_registration_build_tournament_dropdown' ) ) {
             }
         }
 
-        // 3. Active Volunteer Hub tournament or global active tournament
-        if ( empty( $selected_tournament ) ) {
-            $active_hubs = get_option( 'sywat_active_tournaments', array() );
-            if ( is_array( $active_hubs ) && ! empty( $active_hubs ) ) {
-                $hub_any = '';
-                foreach ( $sorted_keys as $k ) {
-                    if ( in_array( $k, $active_hubs, true ) ) {
-                        $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
-                            ? (string) sywat_get_tournament_shop_id( $pool[ $k ], $k, $all_shops )
-                            : ( isset( $pool[ $k ]['shop_id'] ) ? (string) $pool[ $k ]['shop_id'] : '' );
-                        if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
-                            $selected_tournament = $k;
-                            break;
-                        }
-                        if ( $hub_any === '' ) {
-                            $hub_any = $k;
-                        }
-                    }
-                }
-                if ( empty( $selected_tournament ) && $hub_any !== '' ) {
-                    $selected_tournament = $hub_any;
-                }
-            }
-        }
-
+        // 3. Global active tournament fallback
         if ( empty( $selected_tournament ) ) {
             $global_curr = trim( (string) get_option( 'sywat_current_tournament', '' ) );
             if ( $global_curr !== '' ) {
