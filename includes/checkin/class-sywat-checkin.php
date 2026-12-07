@@ -2,19 +2,18 @@
 /**
  * Module: Check-In Desk Portal Controller
  * Path: includes/checkin/class-sywat-checkin.php
- * Description: Main entry point and shortcode definition for the Check-In Desk portal, orchestrating one-time legacy install migrations (checkin-install.php), raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the shared Shooting Styles & Division Rule engine, Member Directory shooter profiles, 18-month TFAA historical shooter datasets, active tournament pricing/promoter data, and zero-reload AJAX check-in controller.
- * Compliance: Zero HTML echo at include time, SYWAT_PLUGIN_URL & filemtime() asset versioning, footer-loaded vanilla JS without jQuery, omitted closing PHP tag.
+ * Description: Main entry point and shortcode definition for the Check-In Desk portal, orchestrating on-demand legacy install migrations (checkin-install.php), raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js), shared Shooting Styles & Division Rule engine, Member Directory shooter profiles, 18-month TFAA historical shooter datasets, active tournament pricing/promoter data, and zero-reload AJAX check-in controller.
+ * Compliance: Zero HTML echo at include time, on-demand install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, omitted closing PHP tag.
  * Shortcode: [sywat_desk]
  * Author: SYWAT Archery
- * Version: 7.3.1
+ * Version: 7.7.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-// Load Check-In Desk Sub-Modules
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-install.php';
+// Load Check-In Desk Runtime Sub-Modules (checkin-install.php is lazy-loaded on demand)
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-data.php';
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-helpers.php';
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-actions.php';
@@ -40,9 +39,16 @@ if ( ! function_exists( 'render_sywat_desk_app' ) ) {
 
         ob_start();
 
-        // 1. Run One-Time Legacy Migrations (Isolated in checkin-install.php)
-        if ( function_exists( 'sywat_desk_run_migrations' ) ) {
-            sywat_desk_run_migrations();
+        // 1. Lazy-load and execute one-time legacy migrations only on non-POST page renders
+        $posted_action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
+        if ( $posted_action === '' ) {
+            $install_file = SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-install.php';
+            if ( ! function_exists( 'sywat_desk_run_migrations' ) && file_exists( $install_file ) ) {
+                require_once $install_file;
+            }
+            if ( function_exists( 'sywat_desk_run_migrations' ) ) {
+                sywat_desk_run_migrations();
+            }
         }
 
         // 2. Fetch Raw Data State & Prepare Presentation Payloads
@@ -55,7 +61,6 @@ if ( ! function_exists( 'render_sywat_desk_app' ) ) {
         $action_notice = sywat_desk_handle_actions( $data );
 
         // Re-fetch dataset only when a mutating action was submitted (skip modal open & cancel POSTs)
-        $posted_action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
         if ( $posted_action !== '' && $posted_action !== 'cancel' ) {
             $data = sywat_desk_get_data();
             if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
@@ -83,9 +88,10 @@ if ( ! function_exists( 'render_sywat_desk_app' ) ) {
 }
 
 /**
- * Enqueues external JS assets and injects localized JSON datasets using Member Directory records,
- * 18-month historical TFAA results, database-configured shooting styles & age divisions,
- * active tournament pricing/promoter rules, and AJAX endpoint configuration.
+ * Enqueues the modular Check-In Desk JS stack (matcher -> rules -> coordinator -> ajax)
+ * and injects localized JSON datasets using Member Directory records, 18-month historical TFAA results,
+ * database-configured shooting styles & age divisions, active tournament pricing/promoter rules,
+ * and AJAX endpoint configuration.
  *
  * @param array $data Aggregated state dataset.
  * @return void
@@ -149,14 +155,17 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
             }
         }
 
-        $handle  = 'sywat-checkin-js';
-        $js_file = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin.js';
-        $version = file_exists( $js_file ) ? (string) filemtime( $js_file ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '7.3.1' );
-        $deps    = ( wp_script_is( 'sywat-shooting-styles-js', 'registered' ) || wp_script_is( 'sywat-shooting-styles-js', 'enqueued' ) )
+        $fallback_ver = defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '1.0.0';
+        $base_deps    = ( wp_script_is( 'sywat-shooting-styles-js', 'registered' ) || wp_script_is( 'sywat-shooting-styles-js', 'enqueued' ) )
             ? array( 'sywat-shooting-styles-js' )
             : array();
 
-        wp_enqueue_script( $handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin.js', $deps, $version, true );
+        // 1. Enqueue Check-In Matcher Sub-Module
+        $matcher_handle = 'sywat-checkin-matcher-js';
+        $matcher_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-matcher.js';
+        $matcher_ver    = file_exists( $matcher_file ) ? (string) filemtime( $matcher_file ) : $fallback_ver;
+
+        wp_enqueue_script( $matcher_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-matcher.js', $base_deps, $matcher_ver, true );
 
         $divisions_meta = isset( $data['divisions_meta'] ) && is_array( $data['divisions_meta'] ) ? $data['divisions_meta'] : array();
         $pricing_bundle = array(
@@ -174,14 +183,30 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
                      'window.sywatDeskDivisions = ' . wp_json_encode( $divisions_meta ) . '; ' .
                      'window.sywatDeskPricing = ' . wp_json_encode( $pricing_bundle ) . ';';
 
-        wp_add_inline_script( $handle, $inline_js, 'before' );
+        wp_add_inline_script( $matcher_handle, $inline_js, 'before' );
 
-        // Enqueue zero-reload AJAX Check-In & Undo Check-In client controller
+        // 2. Enqueue Check-In Pricing, Balance & Style Rules Sub-Module
+        $rules_handle = 'sywat-checkin-rules-js';
+        $rules_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-rules.js';
+        $rules_ver    = file_exists( $rules_file ) ? (string) filemtime( $rules_file ) : $fallback_ver;
+        $rules_deps   = array_merge( $base_deps, array( $matcher_handle ) );
+
+        wp_enqueue_script( $rules_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-rules.js', $rules_deps, $rules_ver, true );
+
+        // 3. Enqueue Check-In Desk Modal, Filter & Event Coordinator
+        $coord_handle = 'sywat-checkin-js';
+        $coord_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin.js';
+        $coord_ver    = file_exists( $coord_file ) ? (string) filemtime( $coord_file ) : $fallback_ver;
+        $coord_deps   = array_merge( $base_deps, array( $matcher_handle, $rules_handle ) );
+
+        wp_enqueue_script( $coord_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin.js', $coord_deps, $coord_ver, true );
+
+        // 4. Enqueue Zero-Reload AJAX Check-In & Undo Check-In Client Controller
         $ajax_handle  = 'sywat-checkin-ajax-js';
         $ajax_js_file = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-ajax.js';
-        $ajax_version = file_exists( $ajax_js_file ) ? (string) filemtime( $ajax_js_file ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '7.3.1' );
+        $ajax_version = file_exists( $ajax_js_file ) ? (string) filemtime( $ajax_js_file ) : $fallback_ver;
 
-        wp_enqueue_script( $ajax_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-ajax.js', array( $handle ), $ajax_version, true );
+        wp_enqueue_script( $ajax_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-ajax.js', array( $coord_handle ), $ajax_version, true );
 
         $ajax_config = array(
             'ajaxUrl' => admin_url( 'admin-ajax.php' ),
