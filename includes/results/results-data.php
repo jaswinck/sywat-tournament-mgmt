@@ -5,7 +5,7 @@
  * Description: Pure database retrieval and batch aggregation layer for historical shooter lookups (excluding archived "_hist_" migration records), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.4.1
+ * Version: 1.4.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Fetches distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
  * Queries custom scores tables and active tournament registration records via the indexed InnoDB store
  * (with legacy wp_options fallback excluding archived "_hist_" records), returning ONLY complete
- * (Name, Division, Gender, Style) profiles.
+ * (Name, Division, Gender, Style) profiles within the 18-month rolling window.
  *
  * @return array List of shooter objects for JS localization.
  */
@@ -28,6 +28,29 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
         $seen_keys     = array();
         $has_div_res   = function_exists( 'sywat_results_resolve_division_record' );
         $has_style_res = function_exists( 'sywat_results_resolve_style_record' );
+        $cutoff_ts     = strtotime( '-18 months', current_time( 'timestamp' ) );
+
+        $is_within_18_months = function( $item ) use ( $cutoff_ts ) {
+            if ( ! is_array( $item ) || false === $cutoff_ts ) {
+                return false;
+            }
+            $date_candidates = array(
+                isset( $item['created_at'] ) ? (string) $item['created_at'] : '',
+                isset( $item['updated_at'] ) ? (string) $item['updated_at'] : '',
+                isset( $item['saved_at'] ) ? (string) $item['saved_at'] : '',
+            );
+            foreach ( $date_candidates as $raw_dt ) {
+                $trimmed_dt = trim( $raw_dt );
+                if ( $trimmed_dt === '' || strpos( $trimmed_dt, '0000-00-00' ) === 0 ) {
+                    continue;
+                }
+                $ts = strtotime( $trimmed_dt );
+                if ( false !== $ts ) {
+                    return ( $ts >= $cutoff_ts );
+                }
+            }
+            return false;
+        };
 
         // 1. Primary Query: Scores table (wp_sywat_scores) with 18-month rolling window
         $scores_table = $wpdb->prefix . 'sywat_scores';
@@ -74,12 +97,12 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             }
         }
 
-        // 2. Secondary Source: Active tournament registration records via InnoDB store (with wp_options fallback)
+        // 2. Secondary Source: Active tournament registration records within 18-month rolling window
         if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
             $active_records = sywat_reg_store_get_all_active_records();
             if ( is_array( $active_records ) ) {
                 foreach ( $active_records as $reg ) {
-                    if ( ! is_array( $reg ) || empty( $reg['name'] ) ) {
+                    if ( ! is_array( $reg ) || empty( $reg['name'] ) || ! $is_within_18_months( $reg ) ) {
                         continue;
                     }
                     $name     = trim( (string) $reg['name'] );
@@ -113,13 +136,13 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             }
         } else {
             $opt_results = $wpdb->get_results(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\\_hist\\_%'"
+                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\_hist\_%'"
             );
 
             if ( is_array( $opt_results ) ) {
                 foreach ( $opt_results as $row ) {
                     $reg = maybe_unserialize( $row->option_value );
-                    if ( is_array( $reg ) && ! empty( $reg['name'] ) ) {
+                    if ( is_array( $reg ) && ! empty( $reg['name'] ) && $is_within_18_months( $reg ) ) {
                         $name     = trim( $reg['name'] );
                         $division = isset( $reg['division'] ) ? trim( $reg['division'] ) : '';
                         $gender   = isset( $reg['gender'] ) ? trim( $reg['gender'] ) : '';
