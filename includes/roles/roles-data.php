@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Roles & Permissions Manager — Data Layer
  * Path: includes/roles/roles-data.php
- * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups using the canonical capability keys consumed by includes/core/class-sywat-permissions.php (including granular create_import_tournaments separation from manage_tournaments), isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps) aligned with includes/auth/sywat-auth-views.php, resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and reads/writes the canonical sywat_role_permissions option (autoload = false) with automatic cache invalidation.
+ * Description: Pure data access and registry layer for the [sywat_manage_roles] portal. Defines plain-English everyday capability groups using the canonical capability keys consumed by includes/core/class-sywat-permissions.php (including granular create_import_tournaments separation from manage_tournaments and with the retired Volunteer Hub capability and redirect removed), isolates rare admin settings and temporary cutover/migration tools (including Export Scores CSV) into the collapsible advanced_migration group, exposes WordPress filter hooks (sywat_roles_capability_registry, sywat_roles_menu_registry, sywat_roles_redirect_options) so future modules can self-register permissions and navigation items, provides automatic capability-to-top-bar-menu derivation (sywat_roles_derive_menus_from_caps) aligned with includes/auth/sywat-auth-views.php, resolves live WordPress roles with user counts and built-in protection flags, seeds factory defaults, and reads/writes the canonical sywat_role_permissions option (autoload = false) with automatic cache invalidation.
  * Compliance: Pure data layer — zero HTML echo, zero POST mutations, zero hardcoded page paths, autoload = false on all option writes, zero output at include time, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.4.0
+ * Version: 1.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -35,19 +35,15 @@ if ( ! function_exists( 'sywat_roles_get_capability_registry' ) ) {
             'tournament_day'            => array(
                 'label' => 'Tournament Day Operations',
                 'caps'  => array(
-                    'view_volunteer_hub' => array(
-                        'label'       => 'View Volunteer Hub',
-                        'description' => 'Open the live Volunteer Hub line-status monitor.',
-                    ),
-                    'register_shooters'  => array(
+                    'register_shooters' => array(
                         'label'       => 'Register Shooters',
                         'description' => 'Register archers over the phone or in person, and upload registration spreadsheets.',
                     ),
-                    'checkin_archers'    => array(
+                    'checkin_archers'   => array(
                         'label'       => 'Check In Archers',
                         'description' => 'Run the Check-In Desk, clear balances, and process walk-in archers.',
                     ),
-                    'manage_waitlists'   => array(
+                    'manage_waitlists'  => array(
                         'label'       => 'Manage Waitlists',
                         'description' => 'Promote, move, or remove waitlisted archers and adjust family caps.',
                     ),
@@ -326,7 +322,6 @@ if ( ! function_exists( 'sywat_roles_get_redirect_options' ) ) {
         $options = array(
             'home'                => 'Site Home Page',
             'after_login_manager' => 'Tournament Portal (Manage Tournaments)',
-            'volunteer_hub'       => 'Volunteer Hub',
             'after_login_shop'    => 'Check-In Desk',
             'register'            => 'Register Shooters',
             'enter_scores'        => 'Enter Scores',
@@ -452,7 +447,6 @@ if ( ! function_exists( 'sywat_roles_get_factory_defaults' ) ) {
                 $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( in_array( $slug, $officer_roles, true ) ) {
                 $grant = array(
-                    'view_volunteer_hub',
                     'register_shooters',
                     'checkin_archers',
                     'manage_waitlists',
@@ -478,7 +472,6 @@ if ( ! function_exists( 'sywat_roles_get_factory_defaults' ) ) {
                 $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( $slug === 'sywat_shop_manager' ) {
                 $grant = array(
-                    'view_volunteer_hub',
                     'register_shooters',
                     'checkin_archers',
                     'manage_waitlists',
@@ -498,7 +491,6 @@ if ( ! function_exists( 'sywat_roles_get_factory_defaults' ) ) {
                 $login_redirects[ $slug ] = 'after_login_manager';
             } elseif ( $slug === 'sywat_shop_user' ) {
                 $grant = array(
-                    'view_volunteer_hub',
                     'checkin_archers',
                     'enter_scores',
                     'quick_edit_results',
