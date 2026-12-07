@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin-matcher.js
  * Description: Isolates bidirectional ("First Last" and "Last, First") archer name normalization, 18-month rolling-window date validation, unified Member Directory + TFAA historical shooter indexing, ranked exact/First+Last/fuzzy matching, database-driven <select> option matching, live autocomplete dropdown rendering, and TFAA status badge/pill generation under window.SYWAT.checkinMatcher.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, zero bare window.* function exports, zero inline onclick/onchange attributes, delegated data-sywat-action triggers, zero document-level keydown listeners.
- * Version: 7.7.1
+ * Version: 7.7.2
  */
 
 (function() {
@@ -62,6 +62,13 @@
             return window.SYWAT.shootingStyles.findStyle(styleValue);
         }
         return null;
+    }
+
+    function getShortStyleCode(styleValue) {
+        if (!styleValue) return '';
+        const sCfg = resolveStyleConfig(styleValue);
+        const raw  = (sCfg && sCfg.code) ? sCfg.code : String(styleValue).split(/\s+[\u2013\u2014-]\s+/)[0].trim();
+        return raw.replace(/[^a-z0-9]/gi, '').toUpperCase();
     }
 
     function invokeStyleRestrictions(prefix, skipBalanceSync) {
@@ -692,15 +699,27 @@
         let isCategoryMatch  = false;
         let isStyleOnlyMatch = false;
         const knownStyles    = [];
+        const distinctCodes  = new Set();
         const typedKeys      = buildNameMatchKeys(typedName);
 
+        tfaaMatches.forEach(function(m) {
+            if (m && m.style) {
+                const code = getShortStyleCode(m.style);
+                if (code) distinctCodes.add(code);
+            }
+        });
+
         const styledMatches    = tfaaMatches.filter(function(m) { return Boolean(m && m.style); });
-        const hasMultipleMatches = styledMatches.length > 1 ? true : (tfaaMatches.length > 1);
+        const hasMultipleMatches = (distinctCodes.size > 1) || (styledMatches.length > 1) || (tfaaMatches.length > 1 && styledMatches.length > 0);
 
         const buttonContainer = document.createElement('div');
         buttonContainer.className = 'sywat-pill-box';
 
         tfaaMatches.forEach(function(cat) {
+            if (hasMultipleMatches && !cat.style) {
+                return;
+            }
+
             const catName = cat.full_name || cat.name || '';
             const catKeys = buildNameMatchKeys(catName);
             const cStyCfg = resolveStyleConfig(cat.style);
@@ -786,13 +805,14 @@
             pillsEl.appendChild(alertBox);
         }
 
+        const preferredMatch = styledMatches[0] || tfaaMatches[0];
         const exactNameMatchRecord = tfaaMatches.find(function(m) {
             const mName = m.full_name || m.name || '';
             return cleanName(mName) === cleanTyped || (typedKeys.exact && buildNameMatchKeys(mName).exact === typedKeys.exact);
         });
         const officialName   = exactNameMatchRecord
             ? (exactNameMatchRecord.full_name || exactNameMatchRecord.name)
-            : (tfaaMatches[0].full_name || tfaaMatches[0].name || '');
+            : (preferredMatch.full_name || preferredMatch.name || '');
         const cleanOfficial  = cleanName(officialName);
         const isNameMatch    = (cleanTyped === cleanOfficial);
         const hasMemberSrc   = tfaaMatches.some(function(m) { return m.source === 'member_db'; });
@@ -867,16 +887,16 @@
                 }
 
                 if (m.style) {
-                    const sCfg = resolveStyleConfig(m.style);
-                    const code = (sCfg && sCfg.code) ? sCfg.code : m.style.split(/\s+[\u2013\u2014-]\s+/)[0].trim();
-                    styleCodes.add(code.replace(/[^a-z0-9]/gi, '').toLowerCase());
+                    const code = getShortStyleCode(m.style);
+                    if (code) styleCodes.add(code.toLowerCase());
                 }
             });
 
             distinctStylesCount = styleCodes.size;
 
             if (distinctNames.size === 1) {
-                const canonicalOfficial = (tfaaMatches[0].full_name || tfaaMatches[0].name || '').trim();
+                const preferredMatch    = tfaaMatches.find(function(m) { return Boolean(m && m.style); }) || tfaaMatches[0];
+                const canonicalOfficial = (preferredMatch.full_name || preferredMatch.name || '').trim();
                 if (canonicalOfficial && cleanName(canonicalOfficial) !== cleanName(typedName)) {
                     nameInput.dataset.normalizedFrom = typedName;
                     nameInput.value                  = canonicalOfficial;
@@ -887,7 +907,7 @@
 
         const effectiveTyped = nameInput.value.trim();
         const historyRecord  = (tfaaMatches && tfaaMatches.length > 0)
-            ? tfaaMatches[0]
+            ? (tfaaMatches.find(function(m) { return Boolean(m && m.style); }) || tfaaMatches[0])
             : findShopHistoryMatch(effectiveTyped);
 
         if (historyRecord) {
