@@ -2,7 +2,7 @@
 /**
  * SYWAT Archery - Front-End Integration Layer
  * Path: includes/core/class-sywat-frontend.php
- * Version: 7.5.0
+ * Version: 7.6.0
  *
  * Keeps the plugin theme-neutral so it behaves the same under Astra, Divi or
  * any other theme:
@@ -26,7 +26,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 if ( ! function_exists( 'sywat_shortcode_tags' ) ) {
     function sywat_shortcode_tags() {
         $tags = array(
-            'sywat_admin', 'sywat_manage', 'sywat_manage_tournaments', 'sywat_volunteer_hub',
+            'sywat_admin', 'sywat_manage', 'sywat_manage_tournaments',
             'sywat_members', 'sywat_register', 'sywat_member_register', 'sywat_desk',
             'sywat_scores', 'sywat_results', 'sywat_schedule', 'sywat_login',
             'sywat_public_shops', 'sywat_manage_shops', 'sywat_shooting_styles', 'sywat_pricing',
@@ -103,7 +103,6 @@ if ( ! function_exists( 'sywat_page_defaults' ) ) {
             'enter_scores'        => array( '/sywat-enter-scores/', 'Enter Scores page' ),
             'desk'                => array( '/sywat-desk/', 'Check-In Desk page' ),
             'shops_public'        => array( '/shops-and-clubs/', 'Public Shops & Clubs page' ),
-            'volunteer_hub'       => array( '/sywat-volunteer-hub/', 'Volunteer Hub page' ),
             'manage_shops'        => array( '/sywat-manage-shops/', 'Manage Shops page' ),
             'login'               => array( '/login/', 'Login page' ),
             'schedule'            => array( '/schedule/', 'Season Schedule page' ),
