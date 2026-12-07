@@ -1,218 +1,63 @@
 <?php
 /**
- * Module: Check-In Desk Portal Controller
- * Path: includes/checkin/class-sywat-checkin.php
- * Description: Main entry point and shortcode definition for the Check-In Desk portal, orchestrating on-demand legacy install migrations (checkin-install.php), raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js), shared Shooting Styles & Division Rule engine, Member Directory shooter profiles, 18-month TFAA historical shooter datasets, and active tournament pricing/promoter data.
- * Compliance: Zero HTML echo at include time, on-demand install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, omitted closing PHP tag.
- * Shortcode: [sywat_desk]
+ * Module: Tournament Configuration & Master Portal Loader Shell
+ * Path: includes/tournaments/class-sywat-tournament-config.php
+ * Description: Main loader binding tournament data layer, helpers, season CRUD, action handlers, modals, and master portal views (with the retired Volunteer Hub shortcode and sub-module removed).
+ * Compliance: Pure loader shell — zero DB queries, zero HTML output at include time, filemtime() cache-busted external JS asset, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.7.0
+ * Version: 2.9.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-// Load Check-In Desk Runtime Sub-Modules (checkin-install.php is lazy-loaded on demand)
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-data.php';
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-helpers.php';
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-actions.php';
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-ajax.php';
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-views.php';
-require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-modals.php';
-
-if ( ! shortcode_exists( 'sywat_desk' ) ) {
-    add_shortcode( 'sywat_desk', 'render_sywat_desk_app' );
+// Shortcode Bindings
+if ( shortcode_exists( 'sywat_admin' ) ) {
+    remove_shortcode( 'sywat_admin' );
+}
+if ( shortcode_exists( 'sywat_manage' ) ) {
+    remove_shortcode( 'sywat_manage' );
+}
+if ( shortcode_exists( 'sywat_manage_tournaments' ) ) {
+    remove_shortcode( 'sywat_manage_tournaments' );
 }
 
-/**
- * Shortcode handler rendering the Check-In Desk Portal.
- *
- * @return string Rendered HTML markup output.
- */
-if ( ! function_exists( 'render_sywat_desk_app' ) ) {
-    function render_sywat_desk_app() {
-        // Central Permissions Check
-        if ( function_exists( 'sywat_can_access_desk' ) && ! sywat_can_access_desk() ) {
-            return '<div class="sywat-wrap sywat-card-sm"><div class="sywat-alert sywat-alert-danger">Access denied. Management or staff access required.</div></div>';
+add_shortcode( 'sywat_admin', 'render_sywat_master_portal' );
+add_shortcode( 'sywat_manage', 'render_sywat_master_portal' );
+add_shortcode( 'sywat_manage_tournaments', 'render_sywat_master_portal' );
+
+// Enqueue Module Scripts & Assets
+if ( ! function_exists( 'sywat_enqueue_tournament_scripts' ) ) {
+    /**
+     * Enqueue tournament portal JavaScript and localize AJAX endpoint and security nonce.
+     *
+     * @return void
+     */
+    function sywat_enqueue_tournament_scripts() {
+        if ( ! function_exists( 'sywat_should_load_module_assets' ) || ! sywat_should_load_module_assets() ) {
+            return;
         }
 
-        ob_start();
+        $js_rel  = 'assets/js/sywat-tournaments.js';
+        $js_path = defined( 'SYWAT_PLUGIN_DIR' ) ? SYWAT_PLUGIN_DIR . $js_rel : '';
+        $js_ver  = ( $js_path !== '' && file_exists( $js_path ) ) ? (string) filemtime( $js_path ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '1.0.1' );
 
-        // 1. Lazy-load and execute one-time legacy migrations only on non-POST page renders
-        $posted_action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
-        if ( $posted_action === '' ) {
-            $install_file = SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-install.php';
-            if ( ! function_exists( 'sywat_desk_run_migrations' ) && file_exists( $install_file ) ) {
-                require_once $install_file;
-            }
-            if ( function_exists( 'sywat_desk_run_migrations' ) ) {
-                sywat_desk_run_migrations();
-            }
-        }
+        wp_enqueue_script( 'sywat-tournaments-js', SYWAT_PLUGIN_URL . $js_rel, array(), $js_ver, true );
 
-        // 2. Fetch Raw Data State & Prepare Presentation Payloads
-        $data = sywat_desk_get_data();
-        if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
-            sywat_desk_prepare_presentation_data( $data );
-        }
-
-        // 3. Process Form Actions
-        $action_notice = sywat_desk_handle_actions( $data );
-
-        // Re-fetch dataset only when a mutating action was submitted (skip modal open & cancel POSTs)
-        if ( $posted_action !== '' && $posted_action !== 'cancel' ) {
-            $data = sywat_desk_get_data();
-            if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
-                sywat_desk_prepare_presentation_data( $data );
-            }
-        }
-
-        // 4. Enqueue External JS & Localize Data State
-        sywat_desk_enqueue_scripts( $data );
-
-        // 5. Render Interface
-        echo '<div class="sywat-wrap">';
-        echo $action_notice;
-        sywat_desk_render_family_banner( $data['added_family_prompt'] );
-        sywat_desk_render_filter_bar( $data );
-        sywat_desk_render_capacity_tracker( $data );
-        sywat_desk_render_archers_table( $data );
-        echo '</div>';
-
-        // 6. Render Modals
-        sywat_desk_render_modals( $data );
-
-        return ob_get_clean();
+        // Localize Script to pass AJAX URL and Security Nonce to client-side JS
+        wp_localize_script( 'sywat-tournaments-js', 'sywat_ajax', array(
+            'ajax_url' => admin_url( 'admin-ajax.php' ),
+            'nonce'    => wp_create_nonce( 'sywat_desk_action' ),
+        ) );
     }
 }
+add_action( 'wp_enqueue_scripts', 'sywat_enqueue_tournament_scripts' );
 
-/**
- * Enqueues the modular Check-In Desk JS stack (matcher -> rules -> coordinator -> ajax)
- * and injects localized JSON datasets using Member Directory records, 18-month historical TFAA results,
- * database-configured shooting styles & age divisions, active tournament pricing/promoter rules,
- * and AJAX endpoint configuration.
- *
- * @param array $data Aggregated state dataset.
- * @return void
- */
-if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
-    function sywat_desk_enqueue_scripts( $data ) {
-        // Ensure shared Shooting Styles & Division Rule controller is enqueued first
-        if ( function_exists( 'sywat_enqueue_shooting_styles_scripts' ) ) {
-            sywat_enqueue_shooting_styles_scripts();
-        }
-
-        // Fetch 18-month rolling window historical shooters
-        $js_tfaa_desk_data = function_exists( 'sywat_get_historical_shooters' )
-            ? sywat_get_historical_shooters()
-            : array();
-
-        // Fetch bulk scalar Member Directory records (cached transient, zero WP_User hydration)
-        $bulk_members        = function_exists( 'sywat_get_bulk_member_directory_records' )
-            ? sywat_get_bulk_member_directory_records()
-            : array();
-        $js_member_desk_data = array();
-
-        if ( is_array( $bulk_members ) && ! empty( $bulk_members ) ) {
-            $event_date   = ( isset( $data['selected_tournament_data'] ) && is_array( $data['selected_tournament_data'] ) && ! empty( $data['selected_tournament_data']['start_date'] ) )
-                ? trim( (string) $data['selected_tournament_data']['start_date'] )
-                : '';
-            $comp_date    = $event_date !== '' ? $event_date : null;
-            $has_dob_div  = function_exists( 'sywat_get_eligible_age_division' );
-            $has_norm_div = function_exists( 'sywat_shooting_styles_normalize_division' );
-
-            foreach ( $bulk_members as $m ) {
-                if ( ! is_array( $m ) || empty( $m['display_name'] ) ) {
-                    continue;
-                }
-                $m_name = trim( preg_replace( '/[[:space:]]+/', ' ', (string) $m['display_name'] ) );
-                if ( $m_name === '' ) {
-                    continue;
-                }
-
-                $m_gender = '';
-                if ( ! empty( $m['gender'] ) && strtolower( (string) $m['gender'] ) !== 'unassigned' ) {
-                    $g_raw    = strtolower( trim( (string) $m['gender'] ) );
-                    $m_gender = ( strpos( $g_raw, 'f' ) === 0 ) ? 'Female' : ( ( strpos( $g_raw, 'm' ) === 0 ) ? 'Male' : '' );
-                }
-
-                $m_div = '';
-                if ( ! empty( $m['dob'] ) && $has_dob_div ) {
-                    $raw_div = sywat_get_eligible_age_division( $m['dob'], $comp_date );
-                    $m_div   = $has_norm_div ? sywat_shooting_styles_normalize_division( $raw_div ) : $raw_div;
-                }
-
-                $js_member_desk_data[] = array(
-                    'name'      => $m_name,
-                    'full_name' => $m_name,
-                    'division'  => $m_div,
-                    'gender'    => $m_gender,
-                    'style'     => '',
-                    'phone'     => isset( $m['phone'] ) ? trim( (string) $m['phone'] ) : '',
-                    'source'    => 'member_db',
-                );
-            }
-        }
-
-        $fallback_ver = defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '1.0.0';
-        $base_deps    = ( wp_script_is( 'sywat-shooting-styles-js', 'registered' ) || wp_script_is( 'sywat-shooting-styles-js', 'enqueued' ) )
-            ? array( 'sywat-shooting-styles-js' )
-            : array();
-
-        // 1. Enqueue Check-In Matcher Sub-Module
-        $matcher_handle = 'sywat-checkin-matcher-js';
-        $matcher_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-matcher.js';
-        $matcher_ver    = file_exists( $matcher_file ) ? (string) filemtime( $matcher_file ) : $fallback_ver;
-
-        wp_enqueue_script( $matcher_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-matcher.js', $base_deps, $matcher_ver, true );
-
-        $divisions_meta = isset( $data['divisions_meta'] ) && is_array( $data['divisions_meta'] ) ? $data['divisions_meta'] : array();
-        $pricing_bundle = array(
-            'tournamentName' => isset( $data['selected_tournament'] ) ? $data['selected_tournament'] : '',
-            'defaultProfile' => isset( $data['default_pricing_profile'] ) ? $data['default_pricing_profile'] : 'indoor',
-            'isMultiRound'   => ! empty( $data['is_multi_round'] ),
-            'profiles'       => isset( $data['pricing_profiles'] ) && is_array( $data['pricing_profiles'] ) ? $data['pricing_profiles'] : array(),
-            'promoRules'     => isset( $data['promo_rules'] ) && is_array( $data['promo_rules'] ) ? $data['promo_rules'] : array(),
-        );
-
-        $inline_js = 'window.sywatHistory = ' . wp_json_encode( $data['history_profiles'] ) . '; ' .
-                     'window.sywatDeskMembers = ' . wp_json_encode( $js_member_desk_data ) . '; ' .
-                     'window.sywatDeskTfaaShooters = ' . wp_json_encode( array_values( $js_tfaa_desk_data ) ) . '; ' .
-                     'window.existingFamiliesByLine = ' . wp_json_encode( $data['existing_families_by_line'] ) . '; ' .
-                     'window.sywatDeskDivisions = ' . wp_json_encode( $divisions_meta ) . '; ' .
-                     'window.sywatDeskPricing = ' . wp_json_encode( $pricing_bundle ) . ';';
-
-        wp_add_inline_script( $matcher_handle, $inline_js, 'before' );
-
-        // 2. Enqueue Check-In Pricing, Balance & Style Rules Sub-Module
-        $rules_handle = 'sywat-checkin-rules-js';
-        $rules_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-rules.js';
-        $rules_ver    = file_exists( $rules_file ) ? (string) filemtime( $rules_file ) : $fallback_ver;
-        $rules_deps   = array_merge( $base_deps, array( $matcher_handle ) );
-
-        wp_enqueue_script( $rules_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-rules.js', $rules_deps, $rules_ver, true );
-
-        // 3. Enqueue Check-In Desk Modal, Filter & Event Coordinator
-        $coord_handle = 'sywat-checkin-js';
-        $coord_file   = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin.js';
-        $coord_ver    = file_exists( $coord_file ) ? (string) filemtime( $coord_file ) : $fallback_ver;
-        $coord_deps   = array_merge( $base_deps, array( $matcher_handle, $rules_handle ) );
-
-        wp_enqueue_script( $coord_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin.js', $coord_deps, $coord_ver, true );
-
-        // 4. Enqueue Zero-Reload AJAX Check-In & Undo Check-In Client Controller
-        $ajax_handle  = 'sywat-checkin-ajax-js';
-        $ajax_js_file = SYWAT_PLUGIN_DIR . 'assets/js/sywat-checkin-ajax.js';
-        $ajax_version = file_exists( $ajax_js_file ) ? (string) filemtime( $ajax_js_file ) : $fallback_ver;
-
-        wp_enqueue_script( $ajax_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-ajax.js', array( $coord_handle ), $ajax_version, true );
-
-        $ajax_config = array(
-            'ajaxUrl' => admin_url( 'admin-ajax.php' ),
-            'nonce'   => wp_create_nonce( 'sywat_desk_action' ),
-        );
-
-        wp_add_inline_script( $ajax_handle, 'window.sywatDeskAjax = ' . wp_json_encode( $ajax_config ) . ';', 'before' );
-    }
-}
+// Include Sub-Module Files
+require_once plugin_dir_path( __FILE__ ) . 'tournament-data.php';
+require_once plugin_dir_path( __FILE__ ) . 'tournament-helpers.php';
+require_once plugin_dir_path( __FILE__ ) . 'tournament-seasons.php';
+require_once plugin_dir_path( __FILE__ ) . 'tournament-actions.php';
+require_once plugin_dir_path( __FILE__ ) . 'tournament-modals.php';
+require_once plugin_dir_path( __FILE__ ) . 'tournament-views.php';
