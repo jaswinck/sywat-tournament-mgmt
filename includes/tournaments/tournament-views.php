@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Master Admin Portal Views & Navigation Tabs
  * Path: includes/tournaments/tournament-views.php
- * Description: Renders the Manage Tournaments & Seasons portal with zero direct get_option() calls or N+1 option loops inside views, canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ), read-only Season selector access for Shop Managers so they can inspect any season with events while keeping admin actions and Create/Import/Delete Tournament controls gated by granular Roles Manager capabilities (sywat_can_create_import_tournaments), single-pass O(R) pre-indexed tournament, line occupancy, and recorded-score counters, live Public Online Registration status indicators, flush-left side-by-side Volunteer Hub and score-gated Season Standings status pills, clickable Waitlist pills, tournament-level Waitlist action buttons, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal).
+ * Description: Renders the Manage Tournaments & Seasons portal with zero direct get_option() calls or N+1 option loops inside views, canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ), read-only Season selector access for Shop Managers so they can inspect any season with events while keeping admin actions and Create/Import/Delete Tournament controls gated by granular Roles Manager capabilities (sywat_can_create_import_tournaments), single-pass O(R) pre-indexed tournament, line occupancy, and recorded-score counters, live Public Online Registration status indicators, score-gated Season Standings status pills (with the retired Volunteer Hub toggles and Deactivate All Hubs button removed), clickable Waitlist pills, tournament-level Waitlist action buttons, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal).
  * Compliance: Pure view layer — zero output at include time, zero inline style attributes, zero $wpdb/get_option()/get_user_meta() calls, O(R) pre-indexed counters, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.24.0
+ * Version: 7.25.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -42,7 +42,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
         } elseif ( $_SERVER['REQUEST_METHOD'] === 'POST' && $is_valid_nonce ) {
             $pre_data           = sywat_get_master_portal_data();
             $pre_tournaments    = $pre_data['tournaments'];
-            $pre_active_tourns  = $pre_data['active_tournaments'];
+            $pre_active_tourns  = isset( $pre_data['active_tournaments'] ) && is_array( $pre_data['active_tournaments'] ) ? $pre_data['active_tournaments'] : array();
             $pre_registrations  = $pre_data['registrations'];
             $pre_manage_seasons = $pre_data['can_manage_seasons'];
             $pre_user_shop_id   = $pre_data['user_shop_id'];
@@ -74,7 +74,6 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
         $all_shops                     = $data['all_shops'];
         $seasons                       = $data['seasons'];
         $tournaments                   = $data['tournaments'];
-        $active_tournaments            = $data['active_tournaments'];
         $registrations                 = $data['registrations'];
         $scoped_tournaments            = $data['scoped_tournaments'];
 
@@ -354,15 +353,6 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                             </div>
 
                             <div class="sywat-table-header-actions">
-                                <!-- Option 1: Deactivate All Hubs Form -->
-                                <?php if ( $can_manage_seasons ) : ?>
-                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" onsubmit="return confirm('Are you sure you want to deactivate Volunteer Hub visibility across ALL tournaments?');">
-                                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                                        <input type="hidden" name="sywat_action" value="deactivate_all_hubs">
-                                        <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-icon-reset">Deactivate All Hubs</button>
-                                    </form>
-                                <?php endif; ?>
-
                                 <!-- Push Standings Form -->
                                 <?php if ( $can_push_standings ) : ?>
                                     <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" onsubmit="return confirm('Are you sure you want to push recorded weekend scores for this season to Season Standings? Tournaments with recorded scores will be published to the public leaderboard.');">
@@ -434,7 +424,6 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                             $reg_count            = isset( $tourn_counts[ $t_key ]['active'] ) ? $tourn_counts[ $t_key ]['active'] : 0;
                                             $total_tourn_waitlist = isset( $tourn_counts[ $t_key ]['waitlist'] ) ? $tourn_counts[ $t_key ]['waitlist'] : 0;
                                             $has_recorded_scores  = ! empty( $tourn_counts[ $t_key ]['has_scores'] );
-                                            $is_active_hub        = in_array( $t_name, $active_tournaments, true );
                                             $is_scores_published  = ( $has_recorded_scores && is_array( $t_data ) && ! empty( $t_data['scores_published'] ) );
 
                                             // Resolve TFAA Link Status Indicator
@@ -459,7 +448,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                 : '';
                                         ?>
                                         <tr class="sywat-tournament-row" data-name="<?php echo esc_attr( strtolower( $t_name ) ); ?>" data-shop="<?php echo esc_attr( strtolower( $t_shop_name ) ); ?>" data-district="<?php echo esc_attr( strtolower( $t_district ) ); ?>">
-                                            <!-- Column 1: Metadata, Volunteer Hub Toggle & Season Standings Status -->
+                                            <!-- Column 1: Metadata & Season Standings Status -->
                                             <td>
                                                 <strong class="sywat-tourn-title"><?php echo esc_html( $t_name ); ?></strong>
                                                 <div class="sywat-tourn-season">🏆 <?php echo esc_html( $t_season_name ); ?></div>
@@ -483,20 +472,9 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                     <div class="sywat-tourn-tfaa-link sywat-label-subtext">Public Reg: Off</div>
                                                 <?php endif; ?>
 
-                                                <!-- Volunteer Hub Toggle & Season Standings Status Pills -->
-                                                <div class="sywat-table-header-actions sywat-mt-3">
-                                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>">
-                                                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                                                        <input type="hidden" name="sywat_action" value="toggle_active_tournament">
-                                                        <input type="hidden" name="tournament_name" value="<?php echo esc_attr( $t_name ); ?>">
-                                                        <?php if ( $is_active_hub ) : ?>
-                                                            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-sm" title="Visible in Volunteer Hub">🟢 Hub Active</button>
-                                                        <?php else : ?>
-                                                            <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-sm" title="Click to activate in Volunteer Hub">⚪ Hub Hidden</button>
-                                                        <?php endif; ?>
-                                                    </form>
-
-                                                    <?php if ( $can_push_standings ) : ?>
+                                                <!-- Season Standings Status Pill -->
+                                                <?php if ( $can_push_standings ) : ?>
+                                                    <div class="sywat-table-header-actions sywat-mt-3">
                                                         <?php if ( $is_scores_published ) : ?>
                                                             <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>">
                                                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
@@ -507,8 +485,8 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                         <?php else : ?>
                                                             <span class="sywat-btn sywat-btn-secondary sywat-btn-sm" title="<?php echo esc_attr( $has_recorded_scores ? 'Scores entered — click Push Weekend Standings to publish to Season Standings' : 'No scores entered yet — unpublished' ); ?>">⚪ Standings Pending</span>
                                                         <?php endif; ?>
-                                                    <?php endif; ?>
-                                                </div>
+                                                    </div>
+                                                <?php endif; ?>
                                             </td>
 
                                             <!-- Column 2: 2-Column Line Slot Capacity Grid -->
