@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin-matcher.js
  * Description: Isolates bidirectional ("First Last" and "Last, First") archer name normalization, 18-month rolling-window date validation, unified Member Directory + TFAA historical shooter indexing, ranked exact/First+Last/fuzzy matching, database-driven <select> option matching, live autocomplete dropdown rendering, and TFAA status badge/pill generation under window.SYWAT.checkinMatcher.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, zero bare window.* function exports, zero inline onclick/onchange attributes, delegated data-sywat-action triggers, zero document-level keydown listeners.
- * Version: 7.7.0
+ * Version: 7.7.1
  */
 
 (function() {
@@ -13,12 +13,6 @@
 
     let cachedUnifiedShooters = null;
 
-    /**
-     * Escape special HTML characters for safe interpolation inside badges and dropdowns.
-     *
-     * @param {string} str Raw input string.
-     * @return {string} Escaped string.
-     */
     function escapeHtml(str) {
         if (!str) return '';
         return String(str)
@@ -28,23 +22,11 @@
             .replace(/"/g, '&quot;');
     }
 
-    /**
-     * Collapse whitespace/NBSP and lowercase a name string for case-insensitive comparisons.
-     *
-     * @param {string} str Raw name string.
-     * @return {string} Cleaned lowercase name string.
-     */
     function cleanName(str) {
         if (!str) return '';
         return String(str).replace(/[\s\u00a0]+/g, ' ').trim().toLowerCase();
     }
 
-    /**
-     * Resolve division config via window.SYWAT.checkinRules (when loaded) or window.sywatDeskDivisions fallback.
-     *
-     * @param {string} divValue Raw division string.
-     * @return {Object|null} Matching division config object or null.
-     */
     function resolveDivisionConfig(divValue) {
         if (!divValue) return null;
         if (window.SYWAT.checkinRules && typeof window.SYWAT.checkinRules.findDivisionConfig === 'function') {
@@ -71,12 +53,6 @@
         return null;
     }
 
-    /**
-     * Resolve shooting style config via window.SYWAT.checkinRules or window.SYWAT.shootingStyles.
-     *
-     * @param {string} styleValue Raw style string.
-     * @return {Object|null} Matching style config object or null.
-     */
     function resolveStyleConfig(styleValue) {
         if (!styleValue) return null;
         if (window.SYWAT.checkinRules && typeof window.SYWAT.checkinRules.findStyleConfig === 'function') {
@@ -88,12 +64,6 @@
         return null;
     }
 
-    /**
-     * Delegate style restriction enforcement to window.SYWAT.checkinRules (or window.SYWAT.checkin fallback).
-     *
-     * @param {string}  prefix          Modal prefix ('checkin', 'walkin', 'edit').
-     * @param {boolean} skipBalanceSync Whether to skip live balance recalculation.
-     */
     function invokeStyleRestrictions(prefix, skipBalanceSync) {
         if (window.SYWAT.checkinRules && typeof window.SYWAT.checkinRules.handleStyleRestrictions === 'function') {
             window.SYWAT.checkinRules.handleStyleRestrictions(prefix, skipBalanceSync);
@@ -102,12 +72,6 @@
         }
     }
 
-    /**
-     * Query walk-in promo eligibility via window.SYWAT.checkinRules (or window.SYWAT.checkin fallback).
-     *
-     * @param {string} typedName Raw typed archer name.
-     * @return {Object|null} Promo eligibility descriptor or null.
-     */
     function resolveWalkinPromoInfo(typedName) {
         if (window.SYWAT.checkinRules && typeof window.SYWAT.checkinRules.isWalkinPromoEligible === 'function') {
             const slug = (typeof window.SYWAT.checkinRules.getActiveWalkinRoundSlug === 'function')
@@ -121,15 +85,6 @@
         return null;
     }
 
-    /**
-     * Build normalized exact, First+Last, and individual token keys for smart archer name matching.
-     * Supports BOTH "First [Middle] Last [Suffix]" and "Last [Suffix], First [Middle]" inputs,
-     * folds middle initials/names (e.g., "Mark E. Tanner" -> "mark___tanner"), and preserves
-     * generational suffixes (Jr, Sr, II, III, IV, V) so parent and child records never collide.
-     *
-     * @param {string} rawName Raw archer name string.
-     * @return {{exact: string, fl: string, first: string, last: string, suffix: string, tokenCount: number, lastTokenLen: number}}
-     */
     function buildNameMatchKeys(rawName) {
         if (!rawName) {
             return { exact: '', fl: '', first: '', last: '', suffix: '', tokenCount: 0, lastTokenLen: 0 };
@@ -138,7 +93,6 @@
         const suffixes = ['jr', 'sr', 'ii', 'iii', 'iv', 'v', '2nd', '3rd', '4th'];
         let working    = String(rawName).replace(/\[.*?\]|\(.*?\)/g, '');
 
-        // Bidirectional comma support: convert "Last [Suffix], First [Middle]" -> "First [Middle] Last [Suffix]"
         if (working.indexOf(',') !== -1) {
             const commaIdx  = working.indexOf(',');
             const leftPart  = working.substring(0, commaIdx).replace(/[."\u00a0]/g, ' ').trim();
@@ -193,13 +147,6 @@
         };
     }
 
-    /**
-     * Evaluate whether a historical shooter record falls within the 18-month rolling window
-     * when timestamp metadata is present, retaining undated summary rows pre-filtered by PHP.
-     *
-     * @param {Object} item Historical shooter record.
-     * @return {boolean} True when within 18 months or undated.
-     */
     function isWithin18Months(item) {
         if (!item || typeof item !== 'object') return false;
 
@@ -224,19 +171,10 @@
         return parsedMs >= cutoff.getTime();
     }
 
-    /**
-     * Reset the cached unified shooter index when datasets are refreshed dynamically.
-     */
     function invalidateCache() {
         cachedUnifiedShooters = null;
     }
 
-    /**
-     * Build and cache a unified shooter array combining Member Database records
-     * (window.sywatDeskMembers) and 18-month TFAA historical standings (window.sywatDeskTfaaShooters).
-     *
-     * @return {Array<Object>} Unified shooter profile list.
-     */
     function getUnifiedShooterIndex() {
         if (Array.isArray(cachedUnifiedShooters)) {
             return cachedUnifiedShooters;
@@ -281,7 +219,6 @@
         const unified = [];
         const seen    = new Set();
 
-        // 1. Add Member Directory profiles first (authoritative official names, enriched with 18-month TFAA history)
         for (let i = 0; i < memberRaw.length; i++) {
             const m = memberRaw[i];
             if (!m) continue;
@@ -294,6 +231,7 @@
                 ? tfaaByExact[mKeys.exact]
                 : ((mKeys.fl && tfaaByFl[mKeys.fl]) ? tfaaByFl[mKeys.fl] : []);
 
+            let addedStyledHit = false;
             if (tfaaHits.length > 0) {
                 for (let j = 0; j < tfaaHits.length; j++) {
                     const th     = tfaaHits[j];
@@ -303,6 +241,10 @@
 
                     if (styStr.toLowerCase() === 'no show' || divStr.toLowerCase() === 'no show') {
                         continue;
+                    }
+
+                    if (styStr) {
+                        addedStyledHit = true;
                     }
 
                     const dedup = (mKeys.exact + '___' + divStr + '___' + styStr + '___' + genStr).toLowerCase();
@@ -320,10 +262,13 @@
                         });
                     }
                 }
-            } else {
+            }
+
+            if (!addedStyledHit) {
                 const divStr = (m.division || '').trim();
                 const genStr = (m.gender || '').trim();
-                const dedup  = (mKeys.exact + '___' + divStr + '______' + genStr).toLowerCase();
+                const styStr = (m.style || '').trim();
+                const dedup  = (mKeys.exact + '___' + divStr + '___' + styStr + '___' + genStr).toLowerCase();
 
                 if (!seen.has(dedup)) {
                     seen.add(dedup);
@@ -332,7 +277,7 @@
                         full_name: mName,
                         division: divStr,
                         gender: genStr,
-                        style: '',
+                        style: styStr,
                         phone: m.phone || '',
                         source: 'member_db',
                         keys: mKeys
@@ -341,7 +286,6 @@
             }
         }
 
-        // 2. Add remaining 18-month TFAA historical shooter profiles
         for (let i = 0; i < tfaaRaw.length; i++) {
             const s = tfaaRaw[i];
             if (!s || !isWithin18Months(s)) continue;
@@ -377,13 +321,6 @@
         return unified;
     }
 
-    /**
-     * Query BOTH the Member Database and 18-Month TFAA History for ranked shooter matches.
-     *
-     * @param {string}  typedName    Raw typed archer name.
-     * @param {boolean} allowPartial Whether to include substring partial matches (used for autocomplete).
-     * @return {Array<Object>} Sorted candidate match list.
-     */
     function getAllMatches(typedName, allowPartial) {
         if (!typedName) return [];
         const clean = cleanName(typedName);
@@ -446,23 +383,11 @@
         return matches;
     }
 
-    /**
-     * Find strict (non-partial) matches for an archer name.
-     *
-     * @param {string} typedName Raw typed archer name.
-     * @return {Array<Object>|null} Array of matches or null when unmatched.
-     */
     function findMatch(typedName) {
         const matches = getAllMatches(typedName, false);
         return matches.length > 0 ? matches : null;
     }
 
-    /**
-     * Lookup fallback shop registration history from window.sywatHistory.
-     *
-     * @param {string} typedName Raw typed archer name.
-     * @return {Object|null} Shop history record or null.
-     */
     function findShopHistoryMatch(typedName) {
         if (!typedName || !window.sywatHistory || !window.sywatHistory.exact) return null;
         const clean = cleanName(typedName);
@@ -482,19 +407,11 @@
         return null;
     }
 
-    /**
-     * Smart <select> option matcher translating database style codes/aliases, division aliases,
-     * and gender letters to active dropdown option values.
-     *
-     * @param {string}            value    Raw division, style, or gender value.
-     * @param {HTMLSelectElement} selectEl Target <select> element.
-     */
     function matchSelect(value, selectEl) {
         if (typeof value !== 'string' || !selectEl || !selectEl.options) return;
         const clean = value.trim().toLowerCase();
         if (!clean) return;
 
-        // 1. Database-Driven Shooting Style Match
         const styleCfg = resolveStyleConfig(value);
         if (styleCfg && styleCfg.label) {
             const targetLabel = styleCfg.label.trim().toLowerCase();
@@ -507,7 +424,6 @@
             }
         }
 
-        // 2. Database-Driven Age Division Match
         const divCfg = resolveDivisionConfig(value);
         if (divCfg && divCfg.label) {
             const targetDiv = divCfg.label.trim().toLowerCase();
@@ -520,7 +436,6 @@
             }
         }
 
-        // 3. Legacy Fallback Style Map
         const legacyStyleMap = {
             'fs': 'fs \u2013 freestyle',
             'freestyle': 'fs \u2013 freestyle',
@@ -564,7 +479,6 @@
             }
         }
 
-        // 4. Gender resolution ("M" / "Male", "F" / "Female")
         if (clean === 'm' || clean === 'male' || clean === 'f' || clean === 'female') {
             const genderPrefix = (clean.charAt(0) === 'f') ? 'female' : 'male';
             for (let i = 0; i < selectEl.options.length; i++) {
@@ -576,7 +490,6 @@
             }
         }
 
-        // 5. Fallback alphanumeric prefix match (strict prefix equality before substring fallback)
         const cleanSanitized = cleanBase.replace(/[^a-z0-9]/gi, '');
         for (let i = 0; i < selectEl.options.length; i++) {
             const opt = selectEl.options[i];
@@ -591,20 +504,12 @@
         }
     }
 
-    /**
-     * Remove any open autocomplete dropdowns on the Check-In Desk.
-     */
     function closeAllAutocompletes() {
         document.querySelectorAll('.sywat-desk-tfaa-dropdown').forEach(function(el) {
             el.remove();
         });
     }
 
-    /**
-     * Render live autocomplete dropdown suggestions beneath an archer name input.
-     *
-     * @param {HTMLInputElement} input Active text input element.
-     */
     function handleAutocomplete(input) {
         if (!input) return;
         const query = cleanName(input.value);
@@ -709,15 +614,6 @@
         }
     }
 
-    /**
-     * Load a specific shooter profile pill's division, gender, style, and official name into modal fields.
-     *
-     * @param {string} prefix       Modal prefix ('checkin' or 'walkin').
-     * @param {string} divVal       Division label.
-     * @param {string} genVal       Gender label.
-     * @param {string} styleVal     Shooting style label.
-     * @param {string} officialName Canonical archer name.
-     */
     function loadCategory(prefix, divVal, genVal, styleVal, officialName) {
         const nameInput = (prefix === 'walkin')
             ? document.getElementById('walkin_name_input')
@@ -741,12 +637,6 @@
         evaluateStatus(prefix);
     }
 
-    /**
-     * Apply the official Member Directory name to the active modal input and re-sync fields.
-     *
-     * @param {string} prefix       Modal prefix ('checkin' or 'walkin').
-     * @param {string} officialName Canonical member name.
-     */
     function updateNameToOfficial(prefix, officialName) {
         const nameInput = (prefix === 'walkin')
             ? document.getElementById('walkin_name_input')
@@ -758,12 +648,6 @@
         }
     }
 
-    /**
-     * Evaluate TFAA / Member Directory validation status and render verification badges
-     * and delegated profile-load pills inside #<prefix>_tfaa_badge and #<prefix>_tfaa_pills.
-     *
-     * @param {string} prefix Modal prefix ('checkin' or 'walkin').
-     */
     function evaluateStatus(prefix) {
         const nameInput = (prefix === 'walkin')
             ? document.getElementById('walkin_name_input')
@@ -801,11 +685,13 @@
         const uDivCfg = resolveDivisionConfig(currDiv);
         const uStyCfg = resolveStyleConfig(currStyle);
 
-        let isCategoryMatch      = false;
-        let isStyleOnlyMatch     = false;
-        const knownStyles        = [];
-        const hasMultipleMatches = tfaaMatches.length > 1;
-        const typedKeys          = buildNameMatchKeys(typedName);
+        let isCategoryMatch  = false;
+        let isStyleOnlyMatch = false;
+        const knownStyles    = [];
+        const typedKeys      = buildNameMatchKeys(typedName);
+
+        const styledMatches    = tfaaMatches.filter(function(m) { return Boolean(m && m.style); });
+        const hasMultipleMatches = styledMatches.length > 1 ? true : (tfaaMatches.length > 1);
 
         const buttonContainer = document.createElement('div');
         buttonContainer.className = 'sywat-pill-box';
@@ -940,14 +826,6 @@
         badgeEl.innerHTML = badgeText + promoBannerHtml;
     }
 
-    /**
-     * Normalize unambiguous single-identity names and auto-fill missing Division/Gender/Style
-     * fields when an archer's name changes inside Check-In or Walk-In modals.
-     *
-     * @param {string}  prefix           Modal prefix ('checkin' or 'walkin').
-     * @param {boolean} preserveExisting Whether to keep non-empty existing field selections.
-     * @param {boolean} skipBalanceSync  Whether to skip live unpaid balance recalculation.
-     */
     function autoFillOnNameChange(prefix, preserveExisting, skipBalanceSync) {
         const nameInput = (prefix === 'walkin')
             ? document.getElementById('walkin_name_input')
@@ -1029,7 +907,6 @@
         evaluateStatus(prefix);
     }
 
-    // Expose namespaced Check-In Matcher API (Zero bare window.* function globals)
     window.SYWAT.checkinMatcher = {
         escapeHtml: escapeHtml,
         cleanName: cleanName,
