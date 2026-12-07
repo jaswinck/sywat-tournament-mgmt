@@ -21,6 +21,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return array List of shooter objects for JS localization.
  */
 if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
+    /**
+     * Fetch distinct historical archer profiles across Indoor and Outdoor cycles (18-Month Rolling Window).
+     *
+     * @return array List of shooter objects for JS localization.
+     */
     function sywat_get_historical_shooters() {
         global $wpdb;
 
