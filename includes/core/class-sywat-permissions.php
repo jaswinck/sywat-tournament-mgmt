@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Central Roles & Permissions Management
  * Path: includes/core/class-sywat-permissions.php
- * Description: Registers clean TFAA & Shop roles automatically and provides a database-backed, static-cached central capability, menu visibility, WordPress nav menu filtering, and post-login redirect engine (sywat_role_permissions) with 100% backward-compatible sywat_can_*() wrappers and permanent administrator lockout protection.
+ * Description: Registers clean TFAA & Shop roles automatically and provides a database-backed, static-cached central capability, menu visibility, WordPress nav menu filtering, and post-login redirect engine (sywat_role_permissions) with 100% backward-compatible sywat_can_*() wrappers (including granular create_import_tournaments gating) and permanent administrator lockout protection.
  * Compliance: Pure core permissions layer — zero output at include time, zero inline styles, O(1) static-cached lookups, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 4.0.0
+ * Version: 4.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -219,6 +219,7 @@ if ( ! function_exists( 'sywat_get_default_role_permissions' ) ) {
             'export_scores_csv',
             'quick_edit_results',
             'manage_tournaments',
+            'create_import_tournaments',
             'sync_tfaa_scores',
             'manage_seasons',
             'push_standings',
@@ -252,30 +253,31 @@ if ( ! function_exists( 'sywat_get_default_role_permissions' ) ) {
         );
 
         $cap_grants = array(
-            'view_all_shops'         => array_merge( $global_admins, array( 'tfaa_field_governor' ) ),
-            'view_volunteer_hub'     => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
-            'register_shooters'      => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
-            'checkin_archers'        => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
-            'manage_waitlists'       => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
-            'enter_scores'           => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
-            'lock_unlock_lines'      => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
-            'export_scores_csv'      => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
-            'quick_edit_results'     => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
-            'manage_tournaments'     => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
-            'sync_tfaa_scores'       => $global_admins,
-            'manage_seasons'         => $global_admins,
-            'push_standings'         => $global_admins,
-            'manage_own_shop'        => array_merge( $global_admins, array( 'tfaa_field_governor', 'sywat_shop_manager' ) ),
-            'manage_all_shops'       => $global_admins,
-            'manage_shooting_styles' => $global_admins,
-            'manage_pricing'         => $global_admins,
-            'import_tfaa_history'    => $global_admins,
-            'view_members'           => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user', 'tfaa_member' ) ),
-            'create_edit_members'    => array_merge( $global_admins, array( 'tfaa_secretary' ) ),
-            'assign_member_roles'    => array( 'administrator', 'tfaa_webmaster' ),
-            'import_reset_members'   => array( 'administrator' ),
-            'manage_board'           => array( 'administrator', 'tfaa_president', 'tfaa_vice_president', 'tfaa_webmaster' ),
-            'manage_roles'           => array( 'administrator' ),
+            'view_all_shops'            => array_merge( $global_admins, array( 'tfaa_field_governor' ) ),
+            'view_volunteer_hub'        => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
+            'register_shooters'         => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
+            'checkin_archers'           => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
+            'manage_waitlists'          => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
+            'enter_scores'              => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
+            'lock_unlock_lines'         => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
+            'export_scores_csv'         => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
+            'quick_edit_results'        => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user' ) ),
+            'manage_tournaments'        => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager' ) ),
+            'create_import_tournaments' => $global_admins,
+            'sync_tfaa_scores'          => $global_admins,
+            'manage_seasons'            => $global_admins,
+            'push_standings'            => $global_admins,
+            'manage_own_shop'           => array_merge( $global_admins, array( 'tfaa_field_governor', 'sywat_shop_manager' ) ),
+            'manage_all_shops'          => $global_admins,
+            'manage_shooting_styles'    => $global_admins,
+            'manage_pricing'            => $global_admins,
+            'import_tfaa_history'       => $global_admins,
+            'view_members'              => array_merge( array( 'administrator' ), $all_board, array( 'sywat_shop_manager', 'sywat_shop_user', 'tfaa_member' ) ),
+            'create_edit_members'       => array_merge( $global_admins, array( 'tfaa_secretary' ) ),
+            'assign_member_roles'       => array( 'administrator', 'tfaa_webmaster' ),
+            'import_reset_members'      => array( 'administrator' ),
+            'manage_board'              => array( 'administrator', 'tfaa_president', 'tfaa_vice_president', 'tfaa_webmaster' ),
+            'manage_roles'              => array( 'administrator' ),
         );
 
         $menu_grants = array(
@@ -652,6 +654,12 @@ if ( ! function_exists( 'sywat_can_view_members' ) ) {
 if ( ! function_exists( 'sywat_can_manage_tournaments' ) ) {
     function sywat_can_manage_tournaments( $user_id = 0 ) {
         return sywat_user_can( 'manage_tournaments', $user_id );
+    }
+}
+
+if ( ! function_exists( 'sywat_can_create_import_tournaments' ) ) {
+    function sywat_can_create_import_tournaments( $user_id = 0 ) {
+        return sywat_user_can( 'create_import_tournaments', $user_id );
     }
 }
 
