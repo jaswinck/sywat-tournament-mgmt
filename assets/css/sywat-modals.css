@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - Modals, Dialogs, Intake Forms & TFAA Dropdowns
    Path: assets/css/sywat-modals.css
-   Version: 6.9.2
+   Version: 6.9.3
    ========================================================================== */
 
 /* 1. Modal Container & Backdrop Engine
@@ -426,6 +426,18 @@ a.sywat-waitlist-pill:hover {
     display: flex;
     justify-content: flex-end;
     align-items: center;
+    gap: 10px;
+}
+
+.sywat-card .sywat-modal-form-actions {
+    margin-top: 20px;
+    margin-bottom: 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--sywat-border-light);
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
 }
 
