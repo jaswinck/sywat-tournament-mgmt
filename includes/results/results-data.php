@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Data Access & Aggregation Engine
  * Path: includes/results/results-data.php
- * Description: Pure database retrieval and batch aggregation layer for 18-month rolling-window historical shooter lookups (filtered strictly by actual tournament competition dates in sywat_tournaments_list via set-based indexed InnoDB queries rather than WordPress import timestamps, excluding Guest, No-Show, and retired shooting styles), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
+ * Description: Pure database retrieval and batch aggregation layer for 18-month rolling-window historical shooter lookups (filtered strictly by actual tournament competition dates in sywat_tournaments_list via set-based indexed InnoDB queries rather than WordPress import timestamps, excluding Guest, No-Show, and retired shooting styles, and applying a per-archer >= 2 established-style qualification threshold with automatic fallback for newer archers), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, set-based indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.5.1
+ * Version: 1.5.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,7 +19,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * executes a single set-based indexed query against {$wpdb->prefix}sywat_registrations for
  * participating/scored entries in eligible tournaments (including recent <18-month TFAA historical
  * imports while excluding multi-year-old archives), normalizes archer names into canonical
- * "First Last" format, and excludes No-Show, Guest, and retired/inactive shooting styles.
+ * "First Last" format, excludes No-Show, Guest, and retired/inactive shooting styles, and
+ * suppresses one-off experimental/typo styles (count < 2) whenever an archer has at least one
+ * established style (count >= 2) in the 18-month window.
  *
  * @return array List of shooter objects for JS localization.
  */
@@ -28,7 +30,8 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
         global $wpdb;
 
         $shooters        = array();
-        $seen_keys       = array();
+        $archer_profiles = array();
+        $style_counts    = array();
         $has_div_res     = function_exists( 'sywat_results_resolve_division_record' );
         $has_style_res   = function_exists( 'sywat_results_resolve_style_record' );
         $has_clean_name  = function_exists( 'sywat_results_clean_archer_name' );
@@ -109,10 +112,10 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             }
         }
 
-        // Helper closure: normalize, validate, and deduplicate a single candidate shooter row in memory
+        // Helper closure: normalize, validate, count style frequency, and retain newest profile per category in memory
         $ingest_candidate = function( $raw_name, $raw_div, $raw_gen, $raw_sty, $raw_type, $raw_phone, $comp_ymd ) use (
-            &$shooters,
-            &$seen_keys,
+            &$archer_profiles,
+            &$style_counts,
             $has_div_res,
             $has_style_res,
             $has_clean_name,
@@ -180,21 +183,54 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
                 return;
             }
 
-            $dedup_key = strtolower( $id_key . '___' . $norm_div . '___' . $norm_gen . '___' . $norm_sty );
-            if ( isset( $seen_keys[ $dedup_key ] ) ) {
-                return;
+            $style_key = strtolower( $norm_sty );
+            if ( ! isset( $style_counts[ $id_key ] ) ) {
+                $style_counts[ $id_key ] = array();
             }
-            $seen_keys[ $dedup_key ] = true;
+            if ( ! isset( $style_counts[ $id_key ][ $style_key ] ) ) {
+                $style_counts[ $id_key ][ $style_key ] = 0;
+            }
+            $style_counts[ $id_key ][ $style_key ]++;
 
-            $shooters[] = array(
-                'name'       => $name_str,
-                'full_name'  => $name_str,
-                'division'   => $norm_div,
-                'gender'     => $norm_gen,
-                'style'      => $norm_sty,
-                'phone'      => trim( (string) $raw_phone ),
-                'last_shot'  => $comp_ymd,
-            );
+            $dedup_key = strtolower( $id_key . '___' . $norm_div . '___' . $norm_gen . '___' . $norm_sty );
+            if ( ! isset( $archer_profiles[ $id_key ][ $dedup_key ] ) ) {
+                $archer_profiles[ $id_key ][ $dedup_key ] = array(
+                    'style_key' => $style_key,
+                    'profile'   => array(
+                        'name'      => $name_str,
+                        'full_name' => $name_str,
+                        'division'  => $norm_div,
+                        'gender'    => $norm_gen,
+                        'style'     => $norm_sty,
+                        'phone'     => trim( (string) $raw_phone ),
+                        'last_shot' => $comp_ymd,
+                    ),
+                );
+            }
+        };
+
+        // Helper closure: finalize output applying >= 2 established-style qualification with fallback
+        $finalize_shooters = function() use ( &$archer_profiles, &$style_counts ) {
+            $result = array();
+            foreach ( $archer_profiles as $id_key => $profiles_map ) {
+                $counts                = isset( $style_counts[ $id_key ] ) ? $style_counts[ $id_key ] : array();
+                $has_established_style = false;
+                foreach ( $counts as $cnt ) {
+                    if ( $cnt >= 2 ) {
+                        $has_established_style = true;
+                        break;
+                    }
+                }
+
+                foreach ( $profiles_map as $entry ) {
+                    $s_key = $entry['style_key'];
+                    if ( $has_established_style && ( ! isset( $counts[ $s_key ] ) || $counts[ $s_key ] < 2 ) ) {
+                        continue;
+                    }
+                    $result[] = $entry['profile'];
+                }
+            }
+            return $result;
         };
 
         // 2. Primary Source: Set-based indexed InnoDB query scoped strictly to <18-month tournament slugs
@@ -262,7 +298,7 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
                 }
             }
 
-            return $shooters;
+            return $finalize_shooters();
         }
 
         // 3. Legacy Fallback (Only when InnoDB registrations store is unavailable): scoped wp_options read
@@ -329,7 +365,7 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             }
         }
 
-        return $shooters;
+        return $finalize_shooters();
     }
 }
 
