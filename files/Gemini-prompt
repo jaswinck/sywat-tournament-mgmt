@@ -123,9 +123,10 @@ Every feature or engine must live inside an isolated sub-module folder `includes
 1. ZERO INLINE STYLES:
    - Never use `<style>` tags or inline `style="..."` attributes in PHP templates, helpers, or actions. Use centralized utility classes (`.sywat-mt-3`, `.sywat-form-grid-2`, `.sywat-hidden`).
 
-2. THEMEABLE DESIGN TOKENS:
+2. THEMEABLE DESIGN TOKENS & FORM ACTION BARS:
    - Reference brand colors and fonts exclusively via CSS tokens (`--sywat-navy`, `--sywat-primary`, `--sywat-primary-dark`, `--sywat-primary-tint`, `--sywat-accent`, `--sywat-heading`, `--sywat-text`, `--sywat-text-muted`, `--sywat-text-subtle`, `--sywat-border`, `--sywat-border-light`, `--sywat-border-strong`, `--sywat-surface-alt`, `--sywat-surface-muted`, `--sywat-font-body`), never hard-coded hex values.
-   - Primary actions use `.sywat-btn-primary`, secondary `.sywat-btn-secondary`, destructive `.sywat-btn-danger`, confirmations `.sywat-btn-success`. Footer Save/Cancel bars align to the far right.
+   - Primary actions use `.sywat-btn-primary`, secondary `.sywat-btn-secondary`, destructive `.sywat-btn-danger`, confirmations `.sywat-btn-success`.
+   - **Form Footer Action Bars:** All form footers (inside both `.sywat-card` and `.sywat-modal-body`) MUST align Save/Cancel/Back controls to the far right using `.sywat-modal-form-actions` (or `.sywat-modal-form-actions-split` when a destructive Delete button sits on the far left). Place secondary/cancel/back buttons to the left of the primary/save button, and never use `.sywat-table-header-actions` for form footers.
 
 3. MODAL MARKUP & SMOOTH UX CONTRACT:
    - Every modal MUST use this exact structure for `assets/js/sywat-modal-manager.js`:
@@ -202,6 +203,7 @@ Every feature or engine must live inside an isolated sub-module folder `includes
 * ❌ NEVER reload the full page for single-row live-ops actions or to open/filter an edit modal.
 * ❌ NEVER run `get_user_meta()` or DB queries inside a rendering loop (N+1) or omit `autoload = false` on large/dynamic plugin options.
 * ❌ NEVER use `<a>` tags for modal close/cancel controls, place a modal inside a `<form>`, or toggle modals with `style.display`.
+* ❌ NEVER left-align form footer Save/Cancel/Back bars or use `.sywat-table-header-actions` for form footers; always align them far-right with `.sywat-modal-form-actions` (or `.sywat-modal-form-actions-split`).
 * ❌ NEVER use inline `style="..."`, `<style>` blocks, bare element selectors, theme selectors (`.et_pb_*`, `.ast-*`, `.entry-content`, `#masthead`, `.site-header`), or hard-coded brand hex/z-index values.
 * ❌ NEVER emit output at PHP file-include time or send JSON/redirects/cookies inside a shortcode render function.
 * ❌ NEVER hard-code page paths or asset URLs (even as fallbacks); use `sywat_page_url()` and `SYWAT_PLUGIN_URL`.
