@@ -5,7 +5,7 @@
  * Description: Pure database retrieval and batch aggregation layer for 18-month rolling-window historical shooter lookups (filtered strictly by actual tournament competition dates in sywat_tournaments_list via set-based indexed InnoDB queries rather than WordPress import timestamps, excluding Guest, No-Show, and retired shooting styles), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, set-based indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.5.0
+ * Version: 1.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -212,13 +212,11 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
             $reg_table    = sywat_reg_store_table_name();
 
             $sql = "
-                SELECT tournament_slug, archer_name, division, gender, style, status, checked_in, score, x_count, is_inc, updated_at, record_json
+                SELECT tournament_slug, archer_name, updated_at, record_json
                 FROM {$reg_table}
                 WHERE tournament_slug IN ({$placeholders})
                   AND is_deleted = 0
                   AND archer_name != ''
-                  AND division != ''
-                  AND style != ''
                 ORDER BY updated_at DESC, id DESC
             ";
 
@@ -235,7 +233,8 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
                 } );
 
                 foreach ( $rows as $row ) {
-                    $status_str = trim( (string) $row->status );
+                    $decoded    = ! empty( $row->record_json ) ? json_decode( (string) $row->record_json, true ) : null;
+                    $status_str = ( is_array( $decoded ) && isset( $decoded['status'] ) ) ? trim( (string) $decoded['status'] ) : '';
                     if ( strcasecmp( $status_str, 'Cancelled' ) === 0 || strcasecmp( $status_str, 'Waitlist' ) === 0 ) {
                         continue;
                     }
@@ -252,13 +251,12 @@ if ( ! function_exists( 'sywat_get_historical_shooters' ) ) {
                         $comp_ymd = gmdate( 'Y-m-d', $row_ts );
                     }
 
-                    $decoded  = ! empty( $row->record_json ) ? json_decode( (string) $row->record_json, true ) : null;
                     $raw_type = ( is_array( $decoded ) && isset( $decoded['type'] ) ) ? (string) $decoded['type'] : '';
                     $phone    = ( is_array( $decoded ) && isset( $decoded['phone'] ) ) ? (string) $decoded['phone'] : '';
                     $r_name   = ( is_array( $decoded ) && ! empty( $decoded['name'] ) ) ? (string) $decoded['name'] : (string) $row->archer_name;
-                    $r_div    = ( is_array( $decoded ) && ! empty( $decoded['division'] ) ) ? (string) $decoded['division'] : (string) $row->division;
-                    $r_gen    = ( is_array( $decoded ) && ! empty( $decoded['gender'] ) ) ? (string) $decoded['gender'] : (string) $row->gender;
-                    $r_sty    = ( is_array( $decoded ) && ! empty( $decoded['style'] ) ) ? (string) $decoded['style'] : (string) $row->style;
+                    $r_div    = ( is_array( $decoded ) && ! empty( $decoded['division'] ) ) ? (string) $decoded['division'] : '';
+                    $r_gen    = ( is_array( $decoded ) && ! empty( $decoded['gender'] ) ) ? (string) $decoded['gender'] : '';
+                    $r_sty    = ( is_array( $decoded ) && ! empty( $decoded['style'] ) ) ? (string) $decoded['style'] : '';
 
                     $ingest_candidate( $r_name, $r_div, $r_gen, $r_sty, $raw_type, $phone, $comp_ymd );
                 }
