@@ -5,7 +5,7 @@
  * Description: Renders the tabbed Edit Location view with Profile & Address, Public Online Registration defaults (On/Off + 15-day default lead time), Contacts, SYWAT Indoor Lines, and SYWAT Outdoor Lines using standardized 30-minute AM/PM shooting line dropdowns.
  * Compliance: Pure view layer — zero inline style attributes, zero embedded script blocks, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 6.12.0
+ * Version: 6.12.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -373,9 +373,9 @@ $active_sub_tab = isset( $_POST['active_tab'] ) ? sanitize_text_field( wp_unslas
         </div>
 
         <!-- GLOBAL FORM ACTIONS -->
-        <div class="sywat-table-header-actions sywat-mt-4">
-            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Changes</button>
+        <div class="sywat-modal-form-actions sywat-mt-4">
             <a href="<?php echo esc_url( $fallback_list_url ); ?>" class="sywat-btn sywat-btn-secondary sywat-btn-icon-back sywat-back-to-list-link">Back to List</a>
+            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Changes</button>
         </div>
     </form>
 </div>
