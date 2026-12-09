@@ -5,7 +5,7 @@
  * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools (with autoload = false), transferring standalone primary accounts or linking unassigned pool archers into household rosters (with autoload = false), profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, Roles Manager capability-gated role/shop/board mutations with administrator privilege-escalation protection, automated bi-directional board position role-syncing and board role preservation during profile edits, high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
  * Compliance: Zero visual HTML layout templates, autoload = false on all option writes, omitted closing PHP tag. Returns standardized alert notices and sets preview data globals.
  * Author: SYWAT Archery
- * Version: 5.3.1
+ * Version: 5.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -586,13 +586,26 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                     wp_set_password( $new_pw, $user_id );
                 }
 
-                wp_update_user( array(
+                if ( empty( $email ) || ! is_email( $email ) ) {
+                    return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Please provide a valid Email Address.</div>';
+                }
+
+                $existing_email_uid = email_exists( $email );
+                if ( $existing_email_uid && intval( $existing_email_uid ) !== $user_id ) {
+                    return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">An account with email address "' . esc_html( $email ) . '" already exists.</div>';
+                }
+
+                $updated_uid = wp_update_user( array(
                     'ID'           => $user_id,
                     'first_name'   => $first_name,
                     'last_name'    => $last_name,
                     'display_name' => $first_name . ' ' . $last_name,
                     'user_email'   => $email,
                 ) );
+
+                if ( is_wp_error( $updated_uid ) ) {
+                    return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $updated_uid->get_error_message() ) . '</div>';
+                }
 
                 if ( function_exists( 'sywat_get_user_system_id' ) ) {
                     sywat_get_user_system_id( $user_id );
