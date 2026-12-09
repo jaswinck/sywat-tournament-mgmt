@@ -2,36 +2,39 @@
 /**
  * View Template: Admin Shop Directory & Creation / Import Modals
  * Path: includes/shops/views/view-shop-directory.php
- * Description: Renders the administrative Shop & Club directory table, 2-step CSV/XLSX import modal, and Create New Location modal.
+ * Description: Pure view template partial rendering the administrative Shop & Club directory table (using O(1) pre-indexed $staff_counts_by_shop from shops-views.php — zero N+1 get_user_meta loops), 2-step CSV/XLSX import modal (#importShopsModal), and Create New Location modal (#addShopModal) with pinned .sywat-modal-footer layouts.
+ * Compliance: Pure view template — zero $wpdb, zero get_option()/update_option(), zero get_users()/get_user_meta()/get_userdata(), zero get_transient(), zero inline style attributes, zero embedded scripts, native modal close/cancel buttons, Modal Contract compliant (.sywat-modal-content > form / .sywat-modal-footer).
  * Author: SYWAT Archery / TFAA
- * Version: 6.10.0
+ * Version: 6.11.0
  */
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
 
-$can_manage_seasons = function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons();
-$user_shop_id       = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
-$is_admin           = current_user_can( 'administrator' );
-
-// Check for Active 2-Step Import Preview Transient
-$user_id        = get_current_user_id();
-$import_preview = get_transient( 'sywat_shop_import_preview_' . $user_id );
-$has_preview    = ! empty( $import_preview ) && ! empty( $import_preview['items'] );
+$can_manage_seasons   = ! empty( $can_manage_seasons );
+$user_shop_id         = isset( $user_shop_id ) ? (string) $user_shop_id : '';
+$is_admin             = current_user_can( 'administrator' );
+$staff_counts_by_shop = isset( $staff_counts_by_shop ) && is_array( $staff_counts_by_shop ) ? $staff_counts_by_shop : array();
+$import_preview       = isset( $import_preview ) ? $import_preview : false;
+$has_preview          = is_array( $import_preview ) && ! empty( $import_preview['items'] );
 
 $filtered_shops = array();
-foreach ( $all_shops as $s_id => $shop ) {
-    $s_type = isset( $shop['location_type'] ) ? $shop['location_type'] : 'pro_shop';
-    if ( $type_filter === 'all' || $s_type === $type_filter ) {
-        $filtered_shops[ $s_id ] = $shop;
+if ( isset( $all_shops ) && is_array( $all_shops ) ) {
+    foreach ( $all_shops as $s_id => $shop ) {
+        $s_type = isset( $shop['location_type'] ) ? $shop['location_type'] : 'pro_shop';
+        if ( $type_filter === 'all' || $s_type === $type_filter ) {
+            $filtered_shops[ $s_id ] = $shop;
+        }
     }
 }
 
 // Enforce Alphabetical Sorting by Location Name
 uasort( $filtered_shops, function( $a, $b ) {
-    $name_a = isset( $a['name'] ) ? $a['name'] : '';
-    $name_b = isset( $b['name'] ) ? $b['name'] : '';
+    $name_a = isset( $a['name'] ) ? (string) $a['name'] : '';
+    $name_b = isset( $b['name'] ) ? (string) $b['name'] : '';
     return strcasecmp( $name_a, $name_b );
-});
+} );
 ?>
 
 <div class="sywat-card no-print">
@@ -39,9 +42,13 @@ uasort( $filtered_shops, function( $a, $b ) {
     <div class="sywat-card-header-bar">
         <h2>
             <?php
-                if ( $type_filter === 'pro_shop' ) echo '🎯 Shops';
-                elseif ( $type_filter === 'club' ) echo '🏹 Clubs';
-                else echo '🌐 All Locations';
+                if ( $type_filter === 'pro_shop' ) {
+                    echo '🎯 Shops';
+                } elseif ( $type_filter === 'club' ) {
+                    echo '🏹 Clubs';
+                } else {
+                    echo '🌐 All Locations';
+                }
             ?>
         </h2>
 
@@ -52,7 +59,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                 <select id="sywat_district_filter_select" class="sywat-filter-select-md">
                     <option value="">All Districts</option>
                     <option value="unassigned">Unassigned Only</option>
-                    <?php foreach ( $districts as $key => $label ): ?>
+                    <?php foreach ( $districts as $key => $label ) : ?>
                         <option value="<?php echo esc_attr( strtolower( $key ) ); ?>"><?php echo esc_html( $label ); ?></option>
                     <?php endforeach; ?>
                 </select>
@@ -67,7 +74,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                 </div>
             </div>
 
-            <?php if ( $can_manage_seasons || $is_admin ): ?>
+            <?php if ( $can_manage_seasons || $is_admin ) : ?>
                 <div class="sywat-table-header-actions">
                     <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-export" id="sywat_open_import_shops_btn">Import Locations</button>
                     <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" id="sywat_open_add_shop_btn">Add Location</button>
@@ -76,9 +83,9 @@ uasort( $filtered_shops, function( $a, $b ) {
         </div>
     </div>
 
-    <?php if ( empty( $filtered_shops ) ): ?>
+    <?php if ( empty( $filtered_shops ) ) : ?>
         <p class="sywat-empty-state-notice">No locations found matching this view category.</p>
-    <?php else: ?>
+    <?php else : ?>
         <div class="sywat-table-responsive">
             <table class="sywat-table">
                 <thead>
@@ -92,26 +99,21 @@ uasort( $filtered_shops, function( $a, $b ) {
                     </tr>
                 </thead>
                 <tbody>
-                    <?php foreach ( $filtered_shops as $s_id => $shop ): ?>
+                    <?php foreach ( $filtered_shops as $s_id => $shop ) : ?>
                         <?php
-                            $linked_count = 0;
-                            foreach ( $eligible_users as $u ) {
-                                $u_shop = get_user_meta( $u->ID, 'sywat_shop_id', true );
-                                if ( $u_shop === $s_id ) $linked_count++;
-                            }
-                            $s_contact = isset( $shop['contact'] ) ? $shop['contact'] : '';
-                            $s_dist    = isset( $shop['district'] ) ? $shop['district'] : '';
-                            $s_fac     = isset( $shop['facilities'] ) && is_array( $shop['facilities'] ) ? $shop['facilities'] : array();
-                            $s_type    = isset( $shop['location_type'] ) ? $shop['location_type'] : 'pro_shop';
-                            $s_add_cnt = isset( $shop['additional_contacts'] ) && is_array( $shop['additional_contacts'] ) ? $shop['additional_contacts'] : array();
-
+                            $linked_count   = isset( $staff_counts_by_shop[ $s_id ] ) ? intval( $staff_counts_by_shop[ $s_id ] ) : 0;
+                            $s_contact      = isset( $shop['contact'] ) ? $shop['contact'] : '';
+                            $s_dist         = isset( $shop['district'] ) ? $shop['district'] : '';
+                            $s_fac          = isset( $shop['facilities'] ) && is_array( $shop['facilities'] ) ? $shop['facilities'] : array();
+                            $s_type         = isset( $shop['location_type'] ) ? $shop['location_type'] : 'pro_shop';
+                            $s_add_cnt      = isset( $shop['additional_contacts'] ) && is_array( $shop['additional_contacts'] ) ? $shop['additional_contacts'] : array();
                             $all_cnt_names  = array_filter( array_merge( array( $s_contact ), array_column( $s_add_cnt, 'name' ) ) );
                             $cnt_search_str = implode( ' ', $all_cnt_names );
                         ?>
                         <tr class="sywat-shop-row" data-name="<?php echo esc_attr( strtolower( $shop['name'] ) ); ?>" data-id="<?php echo esc_attr( strtolower( $s_id ) ); ?>" data-contact="<?php echo esc_attr( strtolower( $cnt_search_str ) ); ?>" data-district="<?php echo esc_attr( strtolower( $s_dist ) ); ?>">
                             <td>
                                 <strong><?php echo esc_html( $shop['name'] ); ?></strong>
-                                <?php if ( $type_filter === 'all' ): ?>
+                                <?php if ( $type_filter === 'all' ) : ?>
                                     <span class="sywat-badge <?php echo ( $s_type === 'club' ) ? 'sywat-badge-walkin' : 'sywat-badge-prereg'; ?>">
                                         <?php echo ( $s_type === 'club' ) ? '🏹 Club' : '🎯 Shop'; ?>
                                     </span>
@@ -119,34 +121,34 @@ uasort( $filtered_shops, function( $a, $b ) {
                                 <div class="sywat-meta-subtext"><?php echo esc_html( $s_id ); ?></div>
                             </td>
                             <td>
-                                <?php if ( ! empty( $s_dist ) ): ?>
+                                <?php if ( ! empty( $s_dist ) ) : ?>
                                     <span class="sywat-badge sywat-badge-prereg"><?php echo esc_html( $s_dist ); ?></span>
-                                <?php else: ?>
+                                <?php else : ?>
                                     <span class="sywat-no-data-tag">Unassigned</span>
                                 <?php endif; ?>
                             </td>
                             <td>
                                 <div class="sywat-badge-group-vertical">
-                                    <?php if ( in_array( 'pro_shop', $s_fac, true ) ): ?>
+                                    <?php if ( in_array( 'pro_shop', $s_fac, true ) ) : ?>
                                         <span class="sywat-badge sywat-badge-prereg">🏪 Pro Shop</span>
                                     <?php endif; ?>
-                                    <?php if ( in_array( 'indoor_range', $s_fac, true ) ): ?>
+                                    <?php if ( in_array( 'indoor_range', $s_fac, true ) ) : ?>
                                         <span class="sywat-badge sywat-badge-open">🎯 Indoor</span>
                                     <?php endif; ?>
-                                    <?php if ( in_array( 'outdoor_field', $s_fac, true ) ): ?>
+                                    <?php if ( in_array( 'outdoor_field', $s_fac, true ) ) : ?>
                                         <span class="sywat-badge sywat-badge-walkin">🌲 Field</span>
                                     <?php endif; ?>
-                                    <?php if ( in_array( '3d_range', $s_fac, true ) ): ?>
+                                    <?php if ( in_array( '3d_range', $s_fac, true ) ) : ?>
                                         <span class="sywat-badge sywat-badge-registered">🦌 3D</span>
                                     <?php endif; ?>
-                                    <?php if ( empty( $s_fac ) ): ?>
+                                    <?php if ( empty( $s_fac ) ) : ?>
                                         <span class="sywat-no-data-tag">None listed</span>
                                     <?php endif; ?>
                                 </div>
                             </td>
                             <td>
                                 <strong><?php echo esc_html( $s_contact ? $s_contact : 'N/A' ); ?></strong>
-                                <?php if ( ! empty( $s_add_cnt ) ): ?>
+                                <?php if ( ! empty( $s_add_cnt ) ) : ?>
                                     <?php
                                         $more_titles = array();
                                         foreach ( $s_add_cnt as $ac ) {
@@ -176,8 +178,8 @@ uasort( $filtered_shops, function( $a, $b ) {
                             <td><?php echo esc_html( isset( $shop['phone'] ) ? $shop['phone'] : 'N/A' ); ?></td>
                             <td class="sywat-col-center">
                                 <div class="sywat-table-actions-vertical">
-                                    <?php if ( $can_manage_seasons || $is_admin ): ?>
-                                        <a href="<?php echo esc_url( add_query_arg( array( 'manage_staff' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-full sywat-btn-icon-manage">Staff (<?php echo $linked_count; ?>)</a>
+                                    <?php if ( $can_manage_seasons || $is_admin ) : ?>
+                                        <a href="<?php echo esc_url( add_query_arg( array( 'manage_staff' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-full sywat-btn-icon-manage">Staff (<?php echo intval( $linked_count ); ?>)</a>
                                         <a href="<?php echo esc_url( add_query_arg( array( 'edit_shop' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-full sywat-btn-icon-edit">Edit</a>
                                         <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>" class="sywat-table-action-form" data-sywat-confirm="Are you sure you want to delete this location?">
                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
@@ -185,8 +187,8 @@ uasort( $filtered_shops, function( $a, $b ) {
                                             <input type="hidden" name="shop_id" value="<?php echo esc_attr( $s_id ); ?>">
                                             <button type="submit" class="sywat-btn sywat-btn-danger sywat-btn-full sywat-btn-icon-delete">Delete</button>
                                         </form>
-                                    <?php elseif ( ! empty( $user_shop_id ) && $s_id === $user_shop_id ): ?>
-                                        <a href="<?php echo esc_url( add_query_arg( array( 'manage_staff' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-full sywat-btn-icon-manage">Staff (<?php echo $linked_count; ?>)</a>
+                                    <?php elseif ( ! empty( $user_shop_id ) && $s_id === $user_shop_id ) : ?>
+                                        <a href="<?php echo esc_url( add_query_arg( array( 'manage_staff' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-full sywat-btn-icon-manage">Staff (<?php echo intval( $linked_count ); ?>)</a>
                                         <a href="<?php echo esc_url( add_query_arg( array( 'edit_shop' => $s_id, 'type' => $type_filter ), $page_url ) ); ?>" class="sywat-btn sywat-btn-success sywat-btn-full sywat-btn-icon-edit">Edit My Shop</a>
                                     <?php endif; ?>
                                 </div>
@@ -206,16 +208,16 @@ uasort( $filtered_shops, function( $a, $b ) {
             <h3>📥 <?php echo $has_preview ? 'Review Import Preview' : 'Import Locations &amp; Contacts'; ?></h3>
             <button type="button" class="sywat-modal-close" id="sywat_close_import_shops_btn" aria-label="Close Import Locations Modal">&times;</button>
         </div>
-        <div class="sywat-modal-body">
-            <?php if ( $has_preview ): ?>
-                <!-- STAGE 2: DRY-RUN PREVIEW TABLE & CONFIRMATION -->
+        <?php if ( $has_preview ) : ?>
+            <!-- STAGE 2: DRY-RUN PREVIEW TABLE & CONFIRMATION -->
+            <div class="sywat-modal-body">
                 <div class="sywat-alert sywat-alert-info">
                     <strong>File:</strong> <code><?php echo esc_html( $import_preview['file_name'] ); ?></code>
                     <span>(Mode: <?php echo esc_html( $import_preview['mode'] === 'skip_existing' ? 'Add New Only' : 'Safe Merge & Update' ); ?>)</span>
                     <div class="sywat-badge-group sywat-mt-3">
                         <span class="sywat-badge sywat-badge-open">🟢 <?php echo intval( $import_preview['summary']['new'] ); ?> New</span>
                         <span class="sywat-badge sywat-badge-walkin">🟡 <?php echo intval( $import_preview['summary']['update'] ); ?> Updates</span>
-                        <?php if ( $import_preview['summary']['skip'] > 0 ): ?>
+                        <?php if ( $import_preview['summary']['skip'] > 0 ) : ?>
                             <span class="sywat-badge sywat-badge-muted">⚪ <?php echo intval( $import_preview['summary']['skip'] ); ?> Skipped</span>
                         <?php endif; ?>
                     </div>
@@ -234,14 +236,14 @@ uasort( $filtered_shops, function( $a, $b ) {
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ( $import_preview['items'] as $p_item ): ?>
+                            <?php foreach ( $import_preview['items'] as $p_item ) : ?>
                                 <tr>
                                     <td>
-                                        <?php if ( $p_item['status'] === 'new' ): ?>
+                                        <?php if ( $p_item['status'] === 'new' ) : ?>
                                             <span class="sywat-badge sywat-badge-open">🟢 Create New</span>
-                                        <?php elseif ( $p_item['status'] === 'update' ): ?>
+                                        <?php elseif ( $p_item['status'] === 'update' ) : ?>
                                             <span class="sywat-badge sywat-badge-walkin">🟡 Update</span>
-                                        <?php else: ?>
+                                        <?php else : ?>
                                             <span class="sywat-badge sywat-badge-muted">⚪ Skipped</span>
                                         <?php endif; ?>
                                     </td>
@@ -260,7 +262,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                                     </td>
                                     <td>
                                         <strong><?php echo esc_html( $p_item['contact'] ? $p_item['contact'] : 'N/A' ); ?></strong>
-                                        <?php if ( ! empty( $p_item['phone'] ) ): ?>
+                                        <?php if ( ! empty( $p_item['phone'] ) ) : ?>
                                             <div class="sywat-meta-subtext"><?php echo esc_html( $p_item['phone'] ); ?></div>
                                         <?php endif; ?>
                                     </td>
@@ -269,23 +271,24 @@ uasort( $filtered_shops, function( $a, $b ) {
                         </tbody>
                     </table>
                 </div>
+            </div>
 
-                <div class="sywat-modal-footer">
-                    <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
-                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                        <input type="hidden" name="sywat_shop_action" value="cancel_import_shops">
-                        <button type="submit" class="sywat-btn sywat-btn-secondary">Cancel &amp; Start Over</button>
-                    </form>
-                    <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
-                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                        <input type="hidden" name="sywat_shop_action" value="confirm_import_shops">
-                        <button type="submit" class="sywat-btn sywat-btn-primary">Confirm &amp; Import <?php echo count( $import_preview['items'] ); ?> Locations</button>
-                    </form>
-                </div>
-
-            <?php else: ?>
-                <!-- STAGE 1: FILE UPLOAD FORM -->
-                <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>" enctype="multipart/form-data">
+            <div class="sywat-modal-footer">
+                <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
+                    <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
+                    <input type="hidden" name="sywat_shop_action" value="cancel_import_shops">
+                    <button type="submit" class="sywat-btn sywat-btn-secondary">Cancel &amp; Start Over</button>
+                </form>
+                <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
+                    <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
+                    <input type="hidden" name="sywat_shop_action" value="confirm_import_shops">
+                    <button type="submit" class="sywat-btn sywat-btn-primary">Confirm &amp; Import <?php echo intval( count( $import_preview['items'] ) ); ?> Locations</button>
+                </form>
+            </div>
+        <?php else : ?>
+            <!-- STAGE 1: FILE UPLOAD FORM -->
+            <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>" enctype="multipart/form-data">
+                <div class="sywat-modal-body">
                     <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                     <input type="hidden" name="sywat_shop_action" value="preview_import_shops">
 
@@ -310,14 +313,14 @@ uasort( $filtered_shops, function( $a, $b ) {
                         💡 <strong>Expected Column Headers:</strong><br>
                         <code>Shop/Club</code>, <code>Type</code>, <code>District</code>, <code>Address Line 1</code>, <code>Address Line 2</code>, <code>City</code>, <code>State</code>, <code>Zip</code>, <code>Primary Contact</code>, <code>Primary Title</code>, <code>Primary Email</code>, <code>Primary Phone</code>, <code>Additional Contact</code>, <code>Additional Title</code>, <code>Additional Email</code>, <code>Additional Phone</code>
                     </div>
+                </div>
 
-                    <div class="sywat-modal-footer">
-                        <button type="button" class="sywat-btn sywat-btn-secondary" id="sywat_cancel_import_shops_btn">Cancel</button>
-                        <button type="submit" class="sywat-btn sywat-btn-primary">Upload &amp; Generate Preview</button>
-                    </div>
-                </form>
-            <?php endif; ?>
-        </div>
+                <div class="sywat-modal-footer">
+                    <button type="button" class="sywat-btn sywat-btn-secondary" id="sywat_cancel_import_shops_btn">Cancel</button>
+                    <button type="submit" class="sywat-btn sywat-btn-primary">Upload &amp; Generate Preview</button>
+                </div>
+            </form>
+        <?php endif; ?>
     </div>
 </div>
 
@@ -328,8 +331,8 @@ uasort( $filtered_shops, function( $a, $b ) {
             <h3>Create New Location</h3>
             <button type="button" class="sywat-modal-close" id="sywat_close_add_shop_btn" aria-label="Close Create Location Modal">&times;</button>
         </div>
-        <div class="sywat-modal-body">
-            <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
+        <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
+            <div class="sywat-modal-body">
                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                 <input type="hidden" name="sywat_shop_action" value="create_shop">
 
@@ -350,7 +353,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                         <label for="sywat_new_shop_district">District</label>
                         <select id="sywat_new_shop_district" name="shop_district">
                             <option value="">-- Unassigned --</option>
-                            <?php foreach ( $districts as $key => $label ): ?>
+                            <?php foreach ( $districts as $key => $label ) : ?>
                                 <option value="<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></option>
                             <?php endforeach; ?>
                         </select>
@@ -422,12 +425,12 @@ uasort( $filtered_shops, function( $a, $b ) {
                         <input type="text" id="sywat_new_shop_zip" name="shop_zip" placeholder="e.g. 76262">
                     </div>
                 </div>
+            </div>
 
-                <div class="sywat-modal-footer">
-                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" id="sywat_cancel_add_shop_btn">Cancel</button>
-                    <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-add">Create Profile</button>
-                </div>
-            </form>
-        </div>
+            <div class="sywat-modal-footer">
+                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" id="sywat_cancel_add_shop_btn">Cancel</button>
+                <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-add">Create Profile</button>
+            </div>
+        </form>
     </div>
 </div>
