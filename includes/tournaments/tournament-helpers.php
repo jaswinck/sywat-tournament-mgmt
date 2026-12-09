@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Tournament Configuration Helpers, Formatters & Parsing Engines
  * Path: includes/tournaments/tournament-helpers.php
- * Description: Pure scalar/array formatting helpers, canonical shooting line label resolver, standardized 30-minute AM/PM line time option builders, chronological tournament & line comparators, public online registration window gatekeepers, TFAA name matchers, and spreadsheet parsers.
- * Compliance: Zero HTML output at include time, zero database queries inside formatting helpers, O(N) hoisted sort key pre-computation, key-preserved line normalization, omitted closing PHP tag.
+ * Description: Pure scalar/array formatting helpers, 4-tier canonical tournament shop-ID and shop-name waterfall resolvers (matching stored shop_id, unprefixed/suffixed slugs, shop_name/official_shop_name/location_display, and tournament title prefixes against a supplied $all_shops directory map), canonical shooting line label resolver, standardized 30-minute AM/PM line time option builders, chronological tournament & line comparators, public online registration window gatekeepers, TFAA name matchers, and spreadsheet parsers.
+ * Compliance: Pure helper layer — zero $wpdb queries, zero get_option()/update_option() calls, zero get_user_meta()/get_userdata() calls, zero data-layer calls inside helpers, zero HTML echo at include time, O(N) hoisted sort key pre-computation, key-preserved line normalization, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.9.0
+ * Version: 7.10.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,27 +13,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * Central Permission Checker for Season/Shop Administration
- */
-if ( ! function_exists( 'sywat_can_manage_seasons' ) ) {
-    function sywat_can_manage_seasons() {
-        if ( ! is_user_logged_in() ) return false;
-        $user = wp_get_current_user();
-        $allowed_roles = array( 'administrator', 'tfaa_webmaster', 'tfaa_admin' );
-        return (bool) array_intersect( $allowed_roles, (array) $user->roles );
-    }
-}
-
-/**
- * Converts Excel Serial Dates or standard date strings to 'YYYY-MM-DD'
+ * Converts Excel Serial Dates or standard date strings to 'YYYY-MM-DD'.
  *
- * @param string|int $val Raw date value from spreadsheet
- * @return string Formatted date string
+ * @param string|int $val Raw date value from spreadsheet.
+ * @return string         Formatted date string.
  */
 if ( ! function_exists( 'sywat_format_imported_date' ) ) {
     function sywat_format_imported_date( $val ) {
         $val = trim( (string) $val );
-        if ( empty( $val ) ) return '';
+        if ( empty( $val ) ) {
+            return '';
+        }
 
         // Handle Excel Date Serial Numbers (e.g. 46318 -> 2026-10-23)
         if ( is_numeric( $val ) && intval( $val ) > 30000 ) {
@@ -51,12 +41,14 @@ if ( ! function_exists( 'sywat_format_imported_date' ) ) {
  * Enforces Archery rule: 6 o'clock lines are ALWAYS PM (never 6AM).
  *
  * @param string $token Time string token.
- * @return string Formatted time token.
+ * @return string       Formatted time token.
  */
 if ( ! function_exists( 'sywat_format_line_time_token' ) ) {
     function sywat_format_line_time_token( $token ) {
         $token = trim( (string) $token );
-        if ( empty( $token ) ) return '';
+        if ( empty( $token ) ) {
+            return '';
+        }
 
         if ( preg_match( '/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i', $token, $m ) ) {
             $hour     = intval( $m[1] );
@@ -132,7 +124,7 @@ if ( ! function_exists( 'sywat_get_standard_line_time_options' ) ) {
  *
  * @param string $selected_val        Currently saved time value.
  * @param bool   $include_placeholder Whether to prepend a disabled placeholder option.
- * @return string Escaped <option> HTML markup.
+ * @return string                     Escaped <option> HTML markup.
  */
 if ( ! function_exists( 'sywat_render_line_time_options' ) ) {
     function sywat_render_line_time_options( $selected_val = '', $include_placeholder = false ) {
@@ -177,13 +169,6 @@ if ( ! function_exists( 'sywat_sort_tournaments_chronologically' ) ) {
             return;
         }
 
-        if ( empty( $all_shops ) ) {
-            if ( function_exists( 'sywat_get_shops' ) ) {
-                $all_shops = sywat_get_shops();
-            } elseif ( function_exists( 'sywat_get_all_shops' ) ) {
-                $all_shops = sywat_get_all_shops();
-            }
-        }
         if ( ! is_array( $all_shops ) ) {
             $all_shops = array();
         }
@@ -199,7 +184,7 @@ if ( ! function_exists( 'sywat_sort_tournaments_chronologically' ) ) {
                         ? trim( (string) $s_info['shop_name'] )
                         : ( ! empty( $s_info['title'] ) ? trim( (string) $s_info['title'] ) : '' ) );
                 if ( $title !== '' ) {
-                    $shop_id_to_name[ (string) $s_id ]      = $title;
+                    $shop_id_to_name[ (string) $s_id ]         = $title;
                     $norm_name_to_name[ strtolower( $title ) ] = $title;
                 }
             }
@@ -283,7 +268,7 @@ if ( ! function_exists( 'sywat_sort_tournaments_chronologically' ) ) {
  *
  * @param array $a First line slot array.
  * @param array $b Second line slot array.
- * @return int Comparison result (-1, 0, 1).
+ * @return int     Comparison result (-1, 0, 1).
  */
 if ( ! function_exists( 'sywat_compare_tournament_lines' ) ) {
     function sywat_compare_tournament_lines( $a, $b ) {
@@ -379,14 +364,18 @@ if ( ! function_exists( 'sywat_compare_tournament_lines' ) ) {
 }
 
 /**
- * Universal Token & Qualifier Matcher for TFAA Tournament Names
+ * Universal Token & Qualifier Matcher for TFAA Tournament Names.
  * Resolves local short names (e.g., "Fort Grard - 1", "Archery HQ - 1") to official TFAA index strings.
+ *
+ * @param string $sywat_name Local SYWAT tournament name.
+ * @param string $tfaa_name  Remote TFAA tournament name.
+ * @return bool              True if matching event.
  */
 if ( ! function_exists( 'sywat_match_tfaa_tournament_name' ) ) {
     function sywat_match_tfaa_tournament_name( $sywat_name, $tfaa_name ) {
         $get_qualifier = function( $str ) {
             if ( preg_match( '/(?:[\s\-\#]+)(\d+)\s*$/i', $str, $m ) ) {
-                return (int)$m[1];
+                return (int) $m[1];
             }
             return null;
         };
@@ -409,7 +398,7 @@ if ( ! function_exists( 'sywat_match_tfaa_tournament_name' ) ) {
 
             foreach ( $words as $w ) {
                 $w = trim( $w );
-                if ( ! empty( $w ) && ! in_array( $w, $noise ) && strlen( $w ) > 1 ) {
+                if ( ! empty( $w ) && ! in_array( $w, $noise, true ) && strlen( $w ) > 1 ) {
                     $tokens[] = $w;
                 }
             }
@@ -427,7 +416,7 @@ if ( ! function_exists( 'sywat_match_tfaa_tournament_name' ) ) {
 
         $raw_tfaa_lower = strtolower( $tfaa_name );
         foreach ( $sywat_tokens as $token ) {
-            if ( strpos( $raw_tfaa_lower, $token ) === false && ! in_array( $token, $tfaa_tokens ) ) {
+            if ( strpos( $raw_tfaa_lower, $token ) === false && ! in_array( $token, $tfaa_tokens, true ) ) {
                 return false;
             }
         }
@@ -440,15 +429,15 @@ if ( ! function_exists( 'sywat_match_tfaa_tournament_name' ) ) {
  * Parses raw human line string into structured line slot arrays.
  * Enforces standardized day labels, named slot titles, and chronological Fri->Sat->Sun order.
  *
- * @param string $line_str      Raw schedule string from import file or input.
- * @param int    $default_20yd  Default 20-yard line capacity.
- * @param int    $default_cub   Default Cub line capacity.
- * @return array                Array of structured line slot definitions.
+ * @param string $line_str     Raw schedule string from import file or input.
+ * @param int    $default_20yd Default 20-yard line capacity.
+ * @param int    $default_cub  Default Cub line capacity.
+ * @return array               Array of structured line slot definitions.
  */
 if ( ! function_exists( 'sywat_parse_imported_line_schedule' ) ) {
     function sywat_parse_imported_line_schedule( $line_str, $default_20yd = 20, $default_cub = 5 ) {
         $lines = array();
-        if ( empty( trim( $line_str ) ) ) {
+        if ( empty( trim( (string) $line_str ) ) ) {
             return array(
                 array( 'day' => 'Saturday', 'time' => '10AM', 'name' => 'Saturday 10AM', 'cap_20yd' => $default_20yd, 'cap_cub' => $default_cub ),
                 array( 'day' => 'Saturday', 'time' => '2PM',  'name' => 'Saturday 2PM',  'cap_20yd' => $default_20yd, 'cap_cub' => $default_cub ),
@@ -457,7 +446,7 @@ if ( ! function_exists( 'sywat_parse_imported_line_schedule' ) ) {
             );
         }
 
-        $lower = strtolower( $line_str );
+        $lower = strtolower( (string) $line_str );
 
         // 1. Friday Line Check
         $fri_match_str = '';
@@ -478,7 +467,7 @@ if ( ! function_exists( 'sywat_parse_imported_line_schedule' ) ) {
         if ( preg_match_all( '/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\b/i', $sat_sun_str, $time_matches ) ) {
             foreach ( $time_matches[1] as $t ) {
                 $formatted = sywat_format_line_time_token( $t );
-                if ( ! empty( $formatted ) && ! in_array( $formatted, $times ) ) {
+                if ( ! empty( $formatted ) && ! in_array( $formatted, $times, true ) ) {
                     $times[] = $formatted;
                 }
             }
@@ -509,27 +498,29 @@ if ( ! function_exists( 'sywat_parse_imported_line_schedule' ) ) {
 }
 
 /**
- * Universal Spreadsheet File Parser (.xlsx via SimpleXLSX and .csv fallback)
+ * Universal Spreadsheet File Parser (.xlsx via SimpleXLSX and .csv fallback).
  *
- * @param string $file_path Path to uploaded file
- * @param string $file_name Original file name
- * @return array Parsed row arrays
+ * @param string $file_path Path to uploaded file.
+ * @param string $file_name Original file name.
+ * @return array            Parsed row arrays.
  */
 if ( ! function_exists( 'sywat_parse_schedule_file_rows' ) ) {
     function sywat_parse_schedule_file_rows( $file_path, $file_name ) {
         $raw_rows = array();
-        $ext      = strtolower( pathinfo( $file_name, PATHINFO_EXTENSION ) );
+        $ext      = strtolower( pathinfo( (string) $file_name, PATHINFO_EXTENSION ) );
 
         // 1. Excel (.xlsx) Parser via includes/lib/SimpleXLSX.php
         if ( $ext === 'xlsx' ) {
-            $lib_path  = plugin_dir_path( __FILE__ ) . '../lib/SimpleXLSX.php';
+            $lib_path = plugin_dir_path( __FILE__ ) . '../lib/SimpleXLSX.php';
             if ( file_exists( $lib_path ) && ! class_exists( 'SimpleXLSX' ) ) {
                 require_once $lib_path;
             }
 
             if ( class_exists( 'SimpleXLSX' ) && ( $xlsx = SimpleXLSX::parse( $file_path ) ) ) {
                 foreach ( $xlsx->rows() as $idx => $r ) {
-                    if ( $idx === 0 ) continue; // Skip header row
+                    if ( $idx === 0 ) {
+                        continue; // Skip header row
+                    }
                     if ( count( $r ) >= 3 ) {
                         $raw_rows[] = array(
                             'start_date'           => isset( $r[0] ) ? trim( (string) $r[0] ) : '',
@@ -550,7 +541,7 @@ if ( ! function_exists( 'sywat_parse_schedule_file_rows' ) ) {
 
         // 2. CSV Fallback
         if ( ( $handle = fopen( $file_path, 'r' ) ) !== false ) {
-            $header = fgetcsv( $handle, 1000, ',' );
+            fgetcsv( $handle, 1000, ',' );
             while ( ( $data = fgetcsv( $handle, 1000, ',' ) ) !== false ) {
                 if ( count( $data ) >= 3 ) {
                     $raw_rows[] = array(
@@ -572,70 +563,56 @@ if ( ! function_exists( 'sywat_parse_schedule_file_rows' ) ) {
 }
 
 /**
- * Resolves standard line capacity defaults (20yd and Cub) for a given shop dataset array, shop ID, or shop name string.
+ * Pure line capacity resolver (20yd and Cub) for a given shop dataset array or shop ID/name against a supplied $all_shops map.
  *
  * @param array|string $shop_data_or_id Shop dataset array, shop ID, or shop name string.
- * @return array Array containing 'cap_20yd' and 'cap_cub'.
+ * @param array        $all_shops       Optional pre-fetched shops directory map.
+ * @return array{cap_20yd: int, cap_cub: int}
  */
 if ( ! function_exists( 'sywat_get_shop_capacity_defaults' ) ) {
-    function sywat_get_shop_capacity_defaults( $shop_data_or_id ) {
+    function sywat_get_shop_capacity_defaults( $shop_data_or_id, $all_shops = array() ) {
         $cap_20yd  = 20;
         $cap_cub   = 5;
         $shop_data = array();
 
-        if ( is_string( $shop_data_or_id ) && ! empty( $shop_data_or_id ) ) {
-            $master_shops = function_exists( 'sywat_get_all_shops' ) ? sywat_get_all_shops() : ( function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array() );
-            if ( ! is_array( $master_shops ) ) {
-                $master_shops = array();
-            }
-
-            if ( isset( $master_shops[$shop_data_or_id] ) && is_array( $master_shops[$shop_data_or_id] ) ) {
-                $shop_data = $master_shops[$shop_data_or_id];
-            } else {
-                $search_str = strtolower( trim( $shop_data_or_id ) );
-                foreach ( $master_shops as $s_id => $s_info ) {
-                    if ( is_array( $s_info ) ) {
-                        $s_name  = isset( $s_info['name'] ) ? strtolower( trim( $s_info['name'] ) ) : '';
-                        $s_title = isset( $s_info['title'] ) ? strtolower( trim( $s_info['title'] ) ) : '';
-                        $s_key   = strtolower( trim( (string) $s_id ) );
-
-                        if ( $s_key === $search_str || $s_name === $search_str || $s_title === $search_str ) {
-                            $shop_data = $s_info;
-                            break;
-                        }
-                    }
-                }
-            }
-        } elseif ( is_array( $shop_data_or_id ) ) {
+        if ( is_array( $shop_data_or_id ) ) {
             $shop_data = $shop_data_or_id;
+        } elseif ( is_string( $shop_data_or_id ) && trim( $shop_data_or_id ) !== '' && ! empty( $all_shops ) && is_array( $all_shops ) ) {
+            $resolved_id = function_exists( 'sywat_resolve_canonical_shop_id' )
+                ? sywat_resolve_canonical_shop_id( $shop_data_or_id, $all_shops )
+                : trim( $shop_data_or_id );
+
+            if ( isset( $all_shops[ $resolved_id ] ) && is_array( $all_shops[ $resolved_id ] ) ) {
+                $shop_data = $all_shops[ $resolved_id ];
+            }
         }
 
         if ( is_array( $shop_data ) && ! empty( $shop_data ) ) {
             // 1. Check top-level legacy keys first
-            if ( isset( $shop_data['cap_20yd'] ) && ! empty( $shop_data['cap_20yd'] ) ) {
+            if ( ! empty( $shop_data['cap_20yd'] ) ) {
                 $cap_20yd = intval( $shop_data['cap_20yd'] );
-            } elseif ( isset( $shop_data['capacity_20yd'] ) && ! empty( $shop_data['capacity_20yd'] ) ) {
+            } elseif ( ! empty( $shop_data['capacity_20yd'] ) ) {
                 $cap_20yd = intval( $shop_data['capacity_20yd'] );
-            } elseif ( isset( $shop_data['lanes_20yd'] ) && ! empty( $shop_data['lanes_20yd'] ) ) {
+            } elseif ( ! empty( $shop_data['lanes_20yd'] ) ) {
                 $cap_20yd = intval( $shop_data['lanes_20yd'] );
-            } elseif ( isset( $shop_data['max_20yd'] ) && ! empty( $shop_data['max_20yd'] ) ) {
+            } elseif ( ! empty( $shop_data['max_20yd'] ) ) {
                 $cap_20yd = intval( $shop_data['max_20yd'] );
-            } elseif ( isset( $shop_data['cap_20'] ) && ! empty( $shop_data['cap_20'] ) ) {
+            } elseif ( ! empty( $shop_data['cap_20'] ) ) {
                 $cap_20yd = intval( $shop_data['cap_20'] );
             }
 
-            if ( isset( $shop_data['cap_cub'] ) && ! empty( $shop_data['cap_cub'] ) ) {
+            if ( ! empty( $shop_data['cap_cub'] ) ) {
                 $cap_cub = intval( $shop_data['cap_cub'] );
-            } elseif ( isset( $shop_data['capacity_cub'] ) && ! empty( $shop_data['capacity_cub'] ) ) {
+            } elseif ( ! empty( $shop_data['capacity_cub'] ) ) {
                 $cap_cub = intval( $shop_data['capacity_cub'] );
-            } elseif ( isset( $shop_data['cub_cap'] ) && ! empty( $shop_data['cub_cap'] ) ) {
+            } elseif ( ! empty( $shop_data['cub_cap'] ) ) {
                 $cap_cub = intval( $shop_data['cub_cap'] );
-            } elseif ( isset( $shop_data['max_cub'] ) && ! empty( $shop_data['max_cub'] ) ) {
+            } elseif ( ! empty( $shop_data['max_cub'] ) ) {
                 $cap_cub = intval( $shop_data['max_cub'] );
             }
 
             // 2. Check nested 'default_lines' configuration (Takes precedence)
-            if ( isset( $shop_data['default_lines'] ) && is_array( $shop_data['default_lines'] ) && isset( $shop_data['default_lines'][0] ) ) {
+            if ( isset( $shop_data['default_lines'][0] ) && is_array( $shop_data['default_lines'][0] ) ) {
                 $first_line = $shop_data['default_lines'][0];
                 if ( isset( $first_line['cap_20yd'] ) && $first_line['cap_20yd'] !== '' ) {
                     $cap_20yd = intval( $first_line['cap_20yd'] );
@@ -657,11 +634,12 @@ if ( ! function_exists( 'sywat_get_shop_capacity_defaults' ) ) {
  * Builds the default 4-line template using host shop capacity limits and canonical time tokens.
  *
  * @param array|string $shop_data_or_id Optional shop dataset array, shop ID, or shop name string.
- * @return array Default lines template.
+ * @param array        $all_shops       Optional pre-fetched shops directory map.
+ * @return array                        Default lines template.
  */
 if ( ! function_exists( 'sywat_get_default_tournament_lines' ) ) {
-    function sywat_get_default_tournament_lines( $shop_data_or_id = array() ) {
-        $caps = sywat_get_shop_capacity_defaults( $shop_data_or_id );
+    function sywat_get_default_tournament_lines( $shop_data_or_id = array(), $all_shops = array() ) {
+        $caps = sywat_get_shop_capacity_defaults( $shop_data_or_id, $all_shops );
         return array(
             array( 'day' => 'Saturday', 'time' => '10AM', 'name' => 'Saturday 10AM', 'cap_20yd' => $caps['cap_20yd'], 'cap_cub' => $caps['cap_cub'] ),
             array( 'day' => 'Saturday', 'time' => '2PM',  'name' => 'Saturday 2PM',  'cap_20yd' => $caps['cap_20yd'], 'cap_cub' => $caps['cap_cub'] ),
@@ -671,37 +649,61 @@ if ( ! function_exists( 'sywat_get_default_tournament_lines' ) ) {
     }
 }
 
+/**
+ * Normalize target distance string into 'Cub' or '20yd'.
+ *
+ * @param string $dist_str Raw distance value.
+ * @return string          'Cub' or '20yd'.
+ */
 if ( ! function_exists( 'sywat_normalize_dist' ) ) {
     function sywat_normalize_dist( $dist_str ) {
-        return ( strcasecmp( trim( $dist_str ), 'cub' ) === 0 || strcasecmp( trim( $dist_str ), '10yd' ) === 0 || strcasecmp( trim( $dist_str ), '10 yards' ) === 0 ) ? 'Cub' : '20yd';
+        $clean = trim( (string) $dist_str );
+        return ( strcasecmp( $clean, 'cub' ) === 0 || strcasecmp( $clean, '10yd' ) === 0 || strcasecmp( $clean, '10 yards' ) === 0 ) ? 'Cub' : '20yd';
     }
 }
 
+/**
+ * Return configured capacity limit for a shooting line and target distance.
+ *
+ * @param array  $line_data Line configuration array.
+ * @param string $dist      Target distance ('Cub' or '20yd').
+ * @return int              Maximum spots available.
+ */
 if ( ! function_exists( 'sywat_get_line_max_cap' ) ) {
     function sywat_get_line_max_cap( $line_data, $dist ) {
         if ( $dist === 'Cub' ) {
-            return isset( $line_data['cap_cub'] ) ? intval( $line_data['cap_cub'] ) : 5;
+            return ( is_array( $line_data ) && isset( $line_data['cap_cub'] ) ) ? intval( $line_data['cap_cub'] ) : 5;
         }
-        return isset( $line_data['cap_20yd'] ) ? intval( $line_data['cap_20yd'] ) : 20;
+        return ( is_array( $line_data ) && isset( $line_data['cap_20yd'] ) ) ? intval( $line_data['cap_20yd'] ) : 20;
     }
 }
 
 /**
  * Counts registered archers for a specific line and target distance.
  * Explicitly excludes Waitlisted and Cancelled archers from physical line occupancy counts.
+ *
+ * @param string     $t_name        Tournament name.
+ * @param int|string $l_idx         Zero-based line index or line label.
+ * @param string     $dist          Target distance ('20yd' or 'Cub').
+ * @param array      $registrations Pre-fetched registrations list.
+ * @return int                      Active registered archer count.
  */
 if ( ! function_exists( 'sywat_count_registered' ) ) {
     function sywat_count_registered( $t_name, $l_idx, $dist, $registrations ) {
-        $count = 0;
+        if ( ! is_array( $registrations ) || empty( $registrations ) ) {
+            return 0;
+        }
+
+        $count            = 0;
         $norm_target_dist = sywat_normalize_dist( $dist );
+        $target_tourn     = trim( (string) $t_name );
 
         foreach ( $registrations as $reg ) {
-            if ( ! isset( $reg['tournament'] ) || strcasecmp( trim( $reg['tournament'] ), trim( $t_name ) ) !== 0 ) {
+            if ( ! is_array( $reg ) || ! isset( $reg['tournament'] ) || strcasecmp( trim( (string) $reg['tournament'] ), $target_tourn ) !== 0 ) {
                 continue;
             }
 
-            // Exclude Waitlisted and Cancelled archers from active target butt occupancy
-            $status = isset( $reg['status'] ) ? trim( $reg['status'] ) : '';
+            $status = isset( $reg['status'] ) ? trim( (string) $reg['status'] ) : '';
             if ( strcasecmp( $status, 'Waitlist' ) === 0 || strcasecmp( $status, 'Cancelled' ) === 0 ) {
                 continue;
             }
@@ -711,16 +713,14 @@ if ( ! function_exists( 'sywat_count_registered' ) ) {
                 continue;
             }
 
-            // Match by numerical array index (e.g. 0 === 0)
-            $match_idx = isset( $reg['line_index'] ) && (string)$reg['line_index'] === (string)$l_idx;
-
-            // Fallback match: check if line_name or line_index contains the line text name
+            $match_idx  = isset( $reg['line_index'] ) && (string) $reg['line_index'] === (string) $l_idx;
             $match_name = false;
-            if ( isset( $reg['line_name'] ) && is_string( $l_idx ) && strcasecmp( trim( $reg['line_name'] ), trim( $l_idx ) ) === 0 ) {
+
+            if ( isset( $reg['line_name'] ) && is_string( $l_idx ) && strcasecmp( trim( (string) $reg['line_name'] ), trim( $l_idx ) ) === 0 ) {
                 $match_name = true;
             }
             if ( isset( $reg['line_index'] ) && is_string( $reg['line_index'] ) && ! is_numeric( $reg['line_index'] ) ) {
-                if ( (string)$reg['line_index'] === (string)$l_idx ) {
+                if ( (string) $reg['line_index'] === (string) $l_idx ) {
                     $match_name = true;
                 }
             }
@@ -736,13 +736,23 @@ if ( ! function_exists( 'sywat_count_registered' ) ) {
 /**
  * Gets total active registered archers count for a tournament.
  * Excludes Waitlisted and Cancelled archers.
+ *
+ * @param string $t_name        Tournament name.
+ * @param array  $registrations Pre-fetched registrations list.
+ * @return int                  Active registered archer count.
  */
 if ( ! function_exists( 'sywat_get_tournament_count' ) ) {
     function sywat_get_tournament_count( $t_name, $registrations ) {
-        $count = 0;
+        if ( ! is_array( $registrations ) || empty( $registrations ) ) {
+            return 0;
+        }
+
+        $count        = 0;
+        $target_tourn = trim( (string) $t_name );
+
         foreach ( $registrations as $reg ) {
-            if ( isset( $reg['tournament'] ) && strcasecmp( trim( $reg['tournament'] ), trim( $t_name ) ) === 0 ) {
-                $status = isset( $reg['status'] ) ? trim( $reg['status'] ) : '';
+            if ( is_array( $reg ) && isset( $reg['tournament'] ) && strcasecmp( trim( (string) $reg['tournament'] ), $target_tourn ) === 0 ) {
+                $status = isset( $reg['status'] ) ? trim( (string) $reg['status'] ) : '';
                 if ( strcasecmp( $status, 'Waitlist' ) === 0 || strcasecmp( $status, 'Cancelled' ) === 0 ) {
                     continue;
                 }
@@ -753,9 +763,18 @@ if ( ! function_exists( 'sywat_get_tournament_count' ) ) {
     }
 }
 
+/**
+ * Format start and end date strings into human-readable tournament date spans.
+ *
+ * @param string $start_date YYYY-MM-DD start date.
+ * @param string $end_date   YYYY-MM-DD end date.
+ * @return string            Formatted date string.
+ */
 if ( ! function_exists( 'sywat_format_tournament_dates' ) ) {
     function sywat_format_tournament_dates( $start_date, $end_date ) {
-        if ( empty( $start_date ) && empty( $end_date ) ) return '';
+        if ( empty( $start_date ) && empty( $end_date ) ) {
+            return '';
+        }
         if ( empty( $end_date ) || $start_date === $end_date ) {
             return date( 'F j, Y', strtotime( $start_date ) );
         }
@@ -820,7 +839,7 @@ if ( ! function_exists( 'sywat_resolve_tournament_line_label' ) ) {
  * each line's original array index key (uasort) so stored registration line_index mappings remain intact.
  *
  * @param array $t_data Tournament configuration array or raw lines array.
- * @return array Key-preserved, label-normalized, chronologically sorted line slots.
+ * @return array        Key-preserved, label-normalized, chronologically sorted line slots.
  */
 if ( ! function_exists( 'sywat_get_tournament_lines' ) ) {
     function sywat_get_tournament_lines( $t_data ) {
@@ -850,77 +869,156 @@ if ( ! function_exists( 'sywat_get_tournament_lines' ) ) {
     }
 }
 
+/**
+ * Pure 4-Tier Canonical Tournament Host Shop ID Waterfall Resolver.
+ * Resolves a tournament's canonical shop_id against the explicitly supplied $all_shops directory map:
+ *   1. Direct $t_data['shop_id'] (exact key or normalized via sywat_resolve_canonical_shop_id()).
+ *   2. Stored shop name fields ('official_shop_name', 'shop_name', 'location_display', 'location').
+ *   3. Tournament title prefix (e.g. "Legacy Archery - 1" or "Legacy Archery-2" -> "Legacy Archery").
+ *   4. Raw $t_data['shop_id'] fallback when $all_shops is not supplied.
+ *
+ * @param array  $t_data    Tournament configuration array.
+ * @param string $t_name    Optional tournament title key.
+ * @param array  $all_shops Optional pre-fetched shops directory map (keyed by canonical shop_id).
+ * @return string           Canonical shop_id key, or empty string if unresolvable.
+ */
 if ( ! function_exists( 'sywat_get_tournament_shop_id' ) ) {
-    function sywat_get_tournament_shop_id( $t_data ) {
-        if ( is_array( $t_data ) && isset( $t_data['shop_id'] ) && ! empty( $t_data['shop_id'] ) ) {
-            return $t_data['shop_id'];
+    function sywat_get_tournament_shop_id( $t_data, $t_name = '', $all_shops = array() ) {
+        $raw_shop_id = ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ) ? trim( (string) $t_data['shop_id'] ) : '';
+
+        if ( empty( $all_shops ) || ! is_array( $all_shops ) ) {
+            return $raw_shop_id;
         }
-        return '';
+
+        // Fast O(1) hit when stored shop_id is already a canonical key in $all_shops
+        if ( $raw_shop_id !== '' && isset( $all_shops[ $raw_shop_id ] ) ) {
+            return $raw_shop_id;
+        }
+
+        $has_resolver = function_exists( 'sywat_resolve_canonical_shop_id' );
+
+        // Tier 1: Normalize stored shop_id (handles unprefixed slugs, underscore variants, or MD5 suffixes)
+        if ( $raw_shop_id !== '' && $has_resolver ) {
+            $resolved = sywat_resolve_canonical_shop_id( $raw_shop_id, $all_shops );
+            if ( isset( $all_shops[ $resolved ] ) ) {
+                return $resolved;
+            }
+        }
+
+        // Tier 2: Resolve from explicit shop/location name fields stored on the tournament record
+        if ( is_array( $t_data ) ) {
+            foreach ( array( 'official_shop_name', 'shop_name', 'location_display', 'location' ) as $field_key ) {
+                if ( ! empty( $t_data[ $field_key ] ) && is_string( $t_data[ $field_key ] ) ) {
+                    $cand = trim( $t_data[ $field_key ] );
+                    if ( $cand === '' ) {
+                        continue;
+                    }
+                    if ( $has_resolver ) {
+                        $resolved = sywat_resolve_canonical_shop_id( $cand, $all_shops );
+                        if ( isset( $all_shops[ $resolved ] ) ) {
+                            return $resolved;
+                        }
+                    }
+                    foreach ( $all_shops as $s_id => $s_info ) {
+                        if ( is_array( $s_info ) && ! empty( $s_info['name'] ) && strcasecmp( trim( (string) $s_info['name'] ), $cand ) === 0 ) {
+                            return (string) $s_id;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tier 3: Parse base shop name from tournament title (e.g. "Legacy Archery - 1" -> "Legacy Archery")
+        $title_to_parse = trim( (string) $t_name );
+        if ( $title_to_parse === '' && is_array( $t_data ) && ! empty( $t_data['name'] ) ) {
+            $title_to_parse = trim( (string) $t_data['name'] );
+        }
+
+        if ( $title_to_parse !== '' && strcasecmp( $title_to_parse, 'TFAA State Indoor Championship' ) !== 0 ) {
+            $base_title = trim( preg_replace( '/\s*[\-\#]\s*\d+\s*$/i', '', $title_to_parse ) );
+            if ( $base_title !== '' ) {
+                if ( $has_resolver ) {
+                    $resolved = sywat_resolve_canonical_shop_id( $base_title, $all_shops );
+                    if ( isset( $all_shops[ $resolved ] ) ) {
+                        return $resolved;
+                    }
+                }
+
+                $norm_base      = strtolower( $base_title );
+                $substring_hits = array();
+                foreach ( $all_shops as $s_id => $s_info ) {
+                    if ( ! is_array( $s_info ) ) {
+                        continue;
+                    }
+                    $s_title = ! empty( $s_info['name'] ) ? strtolower( trim( (string) $s_info['name'] ) ) : '';
+                    if ( $s_title === '' ) {
+                        continue;
+                    }
+                    if ( $s_title === $norm_base ) {
+                        return (string) $s_id;
+                    }
+                    if ( strpos( $norm_base, $s_title ) !== false || strpos( $s_title, $norm_base ) !== false ) {
+                        $substring_hits[] = (string) $s_id;
+                    }
+                }
+
+                // Only accept a substring match when it resolves unambiguously to a single shop
+                if ( count( $substring_hits ) === 1 ) {
+                    return $substring_hits[0];
+                }
+            }
+        }
+
+        return $raw_shop_id;
     }
 }
 
 /**
- * Resolves host archery shop display name with smart waterfall resolution.
+ * Pure Host Archery Shop Display Name Waterfall Resolver.
  *
  * @param array  $t_data    Tournament configuration array.
  * @param string $t_name    Optional tournament title.
- * @param array  $all_shops Optional master shops array.
- * @return string Resolved shop display name.
+ * @param array  $all_shops Optional pre-fetched master shops array.
+ * @return string           Resolved shop display name.
  */
 if ( ! function_exists( 'sywat_get_tournament_shop_name' ) ) {
     function sywat_get_tournament_shop_name( $t_data, $t_name = '', $all_shops = array() ) {
-        if ( empty( $all_shops ) && function_exists( 'sywat_get_all_shops' ) ) {
-            $all_shops = sywat_get_all_shops();
-        } elseif ( empty( $all_shops ) && function_exists( 'sywat_get_shops' ) ) {
-            $all_shops = sywat_get_shops();
-        }
         if ( ! is_array( $all_shops ) ) {
             $all_shops = array();
         }
 
-        // 1. Direct shop_id lookup in $all_shops
-        $s_id = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : ( is_array( $t_data ) && isset( $t_data['shop_id'] ) ? $t_data['shop_id'] : '' );
-        if ( ! empty( $s_id ) && isset( $all_shops[$s_id] ) && is_array( $all_shops[$s_id] ) ) {
-            $s_info = $all_shops[$s_id];
-            $name   = ! empty( $s_info['name'] ) ? $s_info['name'] : ( ! empty( $s_info['shop_name'] ) ? $s_info['shop_name'] : ( ! empty( $s_info['title'] ) ? $s_info['title'] : '' ) );
-            if ( ! empty( $name ) ) return $name;
+        // 1. Canonical shop_id lookup in $all_shops
+        $s_id = sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops );
+        if ( $s_id !== '' && isset( $all_shops[ $s_id ] ) && is_array( $all_shops[ $s_id ] ) ) {
+            $s_info = $all_shops[ $s_id ];
+            $name   = ! empty( $s_info['name'] )
+                ? $s_info['name']
+                : ( ! empty( $s_info['shop_name'] )
+                    ? $s_info['shop_name']
+                    : ( ! empty( $s_info['title'] ) ? $s_info['title'] : '' ) );
+            if ( ! empty( $name ) ) {
+                return (string) $name;
+            }
         }
 
         // 2. Stored explicit shop name metadata in tournament data
         if ( is_array( $t_data ) ) {
-            if ( ! empty( $t_data['official_shop_name'] ) ) return $t_data['official_shop_name'];
-            if ( ! empty( $t_data['shop_name'] ) ) return $t_data['shop_name'];
-            if ( ! empty( $t_data['location_display'] ) ) return $t_data['location_display'];
-        }
-
-        // Build shop lookup map by title
-        $shop_map = array();
-        foreach ( $all_shops as $id => $info ) {
-            if ( is_array( $info ) ) {
-                $title = ! empty( $info['name'] ) ? $info['name'] : ( ! empty( $info['shop_name'] ) ? $info['shop_name'] : ( ! empty( $info['title'] ) ? $info['title'] : '' ) );
-                if ( ! empty( $title ) ) {
-                    $shop_map[ strtolower( trim( $title ) ) ] = $title;
-                }
+            if ( ! empty( $t_data['official_shop_name'] ) ) {
+                return (string) $t_data['official_shop_name'];
+            }
+            if ( ! empty( $t_data['shop_name'] ) ) {
+                return (string) $t_data['shop_name'];
+            }
+            if ( ! empty( $t_data['location_display'] ) ) {
+                return (string) $t_data['location_display'];
             }
         }
 
         // 3. Fallback: Parse shop name from tournament title (e.g. "Archery HQ-1" -> "Archery HQ")
-        $title_to_parse = ! empty( $t_name ) ? $t_name : ( is_array( $t_data ) && isset( $t_data['name'] ) ? $t_data['name'] : '' );
-        if ( ! empty( $title_to_parse ) ) {
-            $base_title = preg_replace( '/\s*[\-\#]\s*\d+$/i', '', trim( $title_to_parse ) );
-            $norm_base  = strtolower( trim( $base_title ) );
-
-            if ( isset( $shop_map[$norm_base] ) ) {
-                return $shop_map[$norm_base];
-            }
-
-            foreach ( $shop_map as $norm_shop => $official_title ) {
-                if ( ! empty( $norm_shop ) && strpos( $norm_base, $norm_shop ) !== false ) {
-                    return $official_title;
-                }
-            }
-
-            if ( ! empty( $base_title ) && strcasecmp( $base_title, 'TFAA State Indoor Championship' ) !== 0 ) {
+        $title_to_parse = ! empty( $t_name ) ? (string) $t_name : ( is_array( $t_data ) && ! empty( $t_data['name'] ) ? (string) $t_data['name'] : '' );
+        if ( $title_to_parse !== '' ) {
+            $base_title = trim( preg_replace( '/\s*[\-\#]\s*\d+$/i', '', trim( $title_to_parse ) ) );
+            if ( $base_title !== '' && strcasecmp( $base_title, 'TFAA State Indoor Championship' ) !== 0 ) {
                 return $base_title;
             }
         }
@@ -929,45 +1027,64 @@ if ( ! function_exists( 'sywat_get_tournament_shop_name' ) ) {
     }
 }
 
+/**
+ * Pure Tournament Season Slug Extractor.
+ *
+ * @param array  $t_data              Tournament configuration array.
+ * @param string $default_season_slug Optional fallback season slug supplied by caller.
+ * @return string                     Season slug or identifier stored on tournament.
+ */
 if ( ! function_exists( 'sywat_get_tournament_season_slug' ) ) {
-    function sywat_get_tournament_season_slug( $t_data ) {
-        if ( is_array( $t_data ) && isset( $t_data['season_slug'] ) && ! empty( $t_data['season_slug'] ) ) {
-            return $t_data['season_slug'];
+    function sywat_get_tournament_season_slug( $t_data, $default_season_slug = 'indoor-2026-2027' ) {
+        if ( is_array( $t_data ) && ! empty( $t_data['season_slug'] ) ) {
+            return (string) $t_data['season_slug'];
         }
-        if ( is_array( $t_data ) && isset( $t_data['season'] ) && ! empty( $t_data['season'] ) ) {
-            return $t_data['season'];
+        if ( is_array( $t_data ) && ! empty( $t_data['season'] ) ) {
+            return (string) $t_data['season'];
         }
-        $active_season = function_exists('sywat_get_active_season') ? sywat_get_active_season() : array();
-        return isset( $active_season['slug'] ) ? $active_season['slug'] : 'indoor-2026-2027';
+        return (string) $default_season_slug;
     }
 }
 
-// Check if an archer is already registered on a specific line
+/**
+ * Check if an archer is already registered on a specific line.
+ *
+ * @param string     $t_name        Tournament name.
+ * @param int|string $l_idx         Line index or label.
+ * @param string     $archer_name   Archer name.
+ * @param array      $registrations Pre-fetched registrations list.
+ * @return bool                     True if archer is already on that line.
+ */
 if ( ! function_exists( 'sywat_is_archer_on_line' ) ) {
     function sywat_is_archer_on_line( $t_name, $l_idx, $archer_name, $registrations ) {
-        $norm_target_name = strtolower( trim( $archer_name ) );
-        if ( empty( $norm_target_name ) ) return false;
+        $norm_target_name = strtolower( trim( (string) $archer_name ) );
+        if ( $norm_target_name === '' || ! is_array( $registrations ) ) {
+            return false;
+        }
+
+        $target_tourn = trim( (string) $t_name );
 
         foreach ( $registrations as $reg ) {
-            if ( ! isset( $reg['tournament'] ) || strcasecmp( trim( $reg['tournament'] ), trim( $t_name ) ) !== 0 ) {
+            if ( ! is_array( $reg ) || ! isset( $reg['tournament'] ) || strcasecmp( trim( (string) $reg['tournament'] ), $target_tourn ) !== 0 ) {
                 continue;
             }
 
             $reg_name = '';
             if ( ! empty( $reg['name'] ) ) {
-                $reg_name = strtolower( trim( $reg['name'] ) );
+                $reg_name = strtolower( trim( (string) $reg['name'] ) );
             } elseif ( ! empty( $reg['archer_name'] ) ) {
-                $reg_name = strtolower( trim( $reg['archer_name'] ) );
+                $reg_name = strtolower( trim( (string) $reg['archer_name'] ) );
             }
 
             if ( $reg_name === $norm_target_name ) {
-                $match_idx = isset( $reg['line_index'] ) && (string)$reg['line_index'] === (string)$l_idx;
+                $match_idx  = isset( $reg['line_index'] ) && (string) $reg['line_index'] === (string) $l_idx;
                 $match_name = false;
-                if ( isset( $reg['line_name'] ) && is_string( $l_idx ) && strcasecmp( trim( $reg['line_name'] ), trim( $l_idx ) ) === 0 ) {
+
+                if ( isset( $reg['line_name'] ) && is_string( $l_idx ) && strcasecmp( trim( (string) $reg['line_name'] ), trim( $l_idx ) ) === 0 ) {
                     $match_name = true;
                 }
                 if ( isset( $reg['line_index'] ) && is_string( $reg['line_index'] ) && ! is_numeric( $reg['line_index'] ) ) {
-                    if ( (string)$reg['line_index'] === (string)$l_idx ) {
+                    if ( (string) $reg['line_index'] === (string) $l_idx ) {
                         $match_name = true;
                     }
                 }
@@ -982,8 +1099,8 @@ if ( ! function_exists( 'sywat_is_archer_on_line' ) ) {
 }
 
 /**
- * Resolves a host shop's default Public Online Registration policy (On/Off + Days Before Event).
- * Supports O(1) lookup when a pre-fetched $all_shops array is supplied during batch imports.
+ * Pure Host Shop Public Online Registration Policy Resolver (On/Off + Days Before Event).
+ * Operates strictly on a shop record array or against a pre-fetched $all_shops directory map.
  *
  * @param array|string $shop_data_or_id Shop record array, shop ID, or shop name.
  * @param array        $all_shops       Optional pre-fetched shops directory map.
@@ -997,32 +1114,13 @@ if ( ! function_exists( 'sywat_get_shop_public_reg_defaults' ) ) {
 
         if ( is_array( $shop_data_or_id ) ) {
             $shop_data = $shop_data_or_id;
-        } elseif ( is_string( $shop_data_or_id ) && trim( $shop_data_or_id ) !== '' ) {
-            if ( empty( $all_shops ) ) {
-                if ( function_exists( 'sywat_get_shops' ) ) {
-                    $all_shops = sywat_get_shops();
-                } elseif ( function_exists( 'sywat_get_all_shops' ) ) {
-                    $all_shops = sywat_get_all_shops();
-                }
-            }
-            if ( is_array( $all_shops ) ) {
-                $lookup_key = trim( $shop_data_or_id );
-                if ( isset( $all_shops[ $lookup_key ] ) && is_array( $all_shops[ $lookup_key ] ) ) {
-                    $shop_data = $all_shops[ $lookup_key ];
-                } else {
-                    $search_lower = strtolower( $lookup_key );
-                    foreach ( $all_shops as $s_id => $s_info ) {
-                        if ( is_array( $s_info ) ) {
-                            $s_name  = isset( $s_info['name'] ) ? strtolower( trim( (string) $s_info['name'] ) ) : '';
-                            $s_title = isset( $s_info['title'] ) ? strtolower( trim( (string) $s_info['title'] ) ) : '';
-                            $s_key   = strtolower( trim( (string) $s_id ) );
-                            if ( $s_key === $search_lower || $s_name === $search_lower || $s_title === $search_lower ) {
-                                $shop_data = $s_info;
-                                break;
-                            }
-                        }
-                    }
-                }
+        } elseif ( is_string( $shop_data_or_id ) && trim( $shop_data_or_id ) !== '' && ! empty( $all_shops ) && is_array( $all_shops ) ) {
+            $resolved_id = function_exists( 'sywat_resolve_canonical_shop_id' )
+                ? sywat_resolve_canonical_shop_id( $shop_data_or_id, $all_shops )
+                : trim( $shop_data_or_id );
+
+            if ( isset( $all_shops[ $resolved_id ] ) && is_array( $all_shops[ $resolved_id ] ) ) {
+                $shop_data = $all_shops[ $resolved_id ];
             }
         }
 

@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Pricing Profiles, Promoter Eligibility & Household Cap Calculation Helpers
  * Path: includes/pricing/pricing-helpers.php
- * Description: Centralized helpers for Season/Tournament pricing inheritance, individual entry rate calculation (honoring database Age Division rate tiers as well as explicit Youth/Cub category hints when division is unset), O(1)-indexed First-Time/Lapsed Shooter Promoter eligibility checks, mixed-round Household Family Cap reconciliation, and client JS localization payloads.
- * Compliance: Pure helper layer — zero direct database queries, zero get_option() calls, zero HTML echo at include time, omitted closing PHP tag.
+ * Description: Centralized helpers for Season/Tournament pricing inheritance, individual entry rate calculation (honoring database Age Division rate tiers as well as explicit Youth/Cub category hints when division is unset), O(1)-indexed First-Time/Lapsed Shooter Promoter eligibility checks, batched mixed-round Household Family Cap reconciliation via sywat_waitlist_persist_records_batch(), and client JS localization payloads.
+ * Compliance: Pure helper layer — zero direct database queries, zero get_option() calls, zero HTML echo at include time, set-based batch persistence in household fee reconciliation, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.2
+ * Version: 1.0.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -598,7 +598,8 @@ if ( ! function_exists( 'sywat_check_archer_promo_eligibility' ) ) {
 /**
  * Reconcile paid tiers and balances for all active members of a household group
  * using the active tournament/round Pricing Profile(s) and Family Cap settings.
- * Supports both 'line' and 'tournament' cap scopes and mixed rounds (e.g., Field + Field 50).
+ * Supports both 'line' and 'tournament' cap scopes and mixed rounds (e.g., Field + Field 50),
+ * persisting all updated household records in a single batch via sywat_waitlist_persist_records_batch().
  *
  * @param string $tourn_name    Active tournament name.
  * @param string $line_idx      Target shooting line index.
@@ -632,6 +633,7 @@ if ( ! function_exists( 'sywat_recalculate_household_fees' ) ) {
         }
 
         $active_indices              = array();
+        $records_to_persist          = array();
         $prior_due_sum               = 0.00;
         $prior_paid_sum              = 0.00;
         $had_explicit_paid_tracking  = false;
@@ -673,11 +675,9 @@ if ( ! function_exists( 'sywat_recalculate_household_fees' ) ) {
 
             if ( strcasecmp( $status, 'Waitlist' ) === 0 ) {
                 if ( ( isset( $reg['balance_due'] ) && floatval( $reg['balance_due'] ) !== 0.0 ) || ( isset( $reg['paid'] ) && $reg['paid'] !== 'Waitlist' ) ) {
-                    $reg['paid']        = 'Waitlist';
-                    $reg['balance_due'] = 0.00;
-                    if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                        sywat_waitlist_persist_record( $reg, $registrations );
-                    }
+                    $reg['paid']           = 'Waitlist';
+                    $reg['balance_due']    = 0.00;
+                    $records_to_persist[]  = $reg;
                 }
                 continue;
             }
@@ -738,6 +738,15 @@ if ( ! function_exists( 'sywat_recalculate_household_fees' ) ) {
 
         $active_count = count( $active_indices );
         if ( $active_count === 0 ) {
+            if ( ! empty( $records_to_persist ) ) {
+                if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                    sywat_waitlist_persist_records_batch( $target_tourn, $records_to_persist, $registrations );
+                } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+                    foreach ( $records_to_persist as $rec_item ) {
+                        sywat_waitlist_persist_record( $rec_item, $registrations );
+                    }
+                }
+            }
             return array(
                 'is_family_capped' => false,
                 'active_count'     => 0,
@@ -789,9 +798,7 @@ if ( ! function_exists( 'sywat_recalculate_household_fees' ) ) {
                 $reg_copy['paid']        = 'Family';
                 $reg_copy['balance_due'] = ( $pos === $due_holder_pos ) ? $remaining_line_due : 0.00;
 
-                if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                    sywat_waitlist_persist_record( $reg_copy, $registrations );
-                }
+                $records_to_persist[] = $reg_copy;
             }
         } else {
             $running_paid_credit = $amount_already_paid;
@@ -820,8 +827,16 @@ if ( ! function_exists( 'sywat_recalculate_household_fees' ) ) {
                     $running_paid_credit     = 0.00;
                 }
 
-                if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                    sywat_waitlist_persist_record( $reg_copy, $registrations );
+                $records_to_persist[] = $reg_copy;
+            }
+        }
+
+        if ( ! empty( $records_to_persist ) ) {
+            if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                sywat_waitlist_persist_records_batch( $target_tourn, $records_to_persist, $registrations );
+            } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+                foreach ( $records_to_persist as $rec_item ) {
+                    sywat_waitlist_persist_record( $rec_item, $registrations );
                 }
             }
         }

@@ -2,10 +2,10 @@
 /**
  * Sub-Module: TFAA Authentication Views & Shortcode Renderer
  * Path: includes/auth/sywat-auth-views.php
- * Description: Renders master navigation header for logged-in and public users with responsive mobile hamburger drawer & accessible dropdown toggles (including role-gated Tournament Portal / Check-In & Scores links, toggleable Import TFAA History link under Administration, Head of Household user profile dropdown, and Shops & Clubs navigation), custom front-end login screens, lost password forms, and sign-in shortcodes.
+ * Description: Renders master navigation header for logged-in and public users with responsive mobile hamburger drawer & accessible dropdown toggles driven by the Roles & Permissions menu visibility matrix (including Tournaments, Administration with Roles & Permissions, Shops & Clubs, and Head of Household user profile dropdown), custom front-end login screens, lost password forms, and sign-in shortcodes.
  * Compliance: Zero output at include time, zero inline style attributes, zero inline event handlers, omitted closing PHP tag. Layout styling driven strictly by centralized CSS utility classes.
  * Author: SYWAT / TFAA Archery
- * Version: 6.1.0
+ * Version: 6.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -27,14 +27,43 @@ if ( ! function_exists( 'sywat_render_auth_header' ) ) {
         $current_user = $is_logged_in ? wp_get_current_user() : null;
         $user_id      = $is_logged_in ? $current_user->ID : 0;
 
-        // Dynamic capability checks tied directly to class-sywat-permissions.php
-        $is_admin               = $is_logged_in && current_user_can( 'administrator' );
+        $has_menu_engine = function_exists( 'sywat_user_can_see_menu' );
+        $is_admin        = $is_logged_in && current_user_can( 'administrator' );
+        $user_shop_id    = $is_logged_in && function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+
+        // Legacy capability fallbacks if permissions engine is unavailable
         $can_manage_tournaments = $is_logged_in && function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments( $user_id );
         $can_access_desk        = $is_logged_in && function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk( $user_id );
         $can_edit_scores        = $is_logged_in && function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores( $user_id );
         $can_manage_seasons     = $is_logged_in && function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons( $user_id );
         $can_manage_shops       = $is_logged_in && function_exists( 'sywat_can_manage_shops' ) && sywat_can_manage_shops( $user_id );
-        $user_shop_id           = $is_logged_in && function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+        $can_manage_roles       = $is_logged_in && function_exists( 'sywat_can_manage_roles' ) && sywat_can_manage_roles( $user_id );
+
+        // 1. Tournaments Dropdown Visibility
+        $show_tourn_schedule = ! $is_logged_in || ( $has_menu_engine ? sywat_user_can_see_menu( 'tourn_schedule', $user_id ) : true );
+        $show_tourn_results  = ! $is_logged_in || ( $has_menu_engine ? sywat_user_can_see_menu( 'tourn_results', $user_id ) : true );
+        $show_tourn_portal   = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'tourn_portal', $user_id ) : $can_manage_tournaments );
+        $show_tourn_desk     = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'tourn_desk', $user_id ) : ( ! $can_manage_tournaments && $can_access_desk ) );
+        $show_tourn_scores   = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'tourn_scores', $user_id ) : ( ! $can_manage_tournaments && ! $can_access_desk && $can_edit_scores ) );
+        $show_tourn_dropdown = ( $show_tourn_schedule || $show_tourn_results || $show_tourn_portal || $show_tourn_desk || $show_tourn_scores );
+
+        // 2. Administration Dropdown Visibility
+        $show_admin_members = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'admin_members', $user_id ) : $can_manage_seasons );
+        $show_admin_styles  = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'admin_shooting_styles', $user_id ) : $can_manage_seasons );
+        $show_admin_pricing = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'admin_pricing', $user_id ) : $can_manage_seasons );
+        $show_admin_history = $is_logged_in
+            && defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) && SYWAT_ENABLE_HISTORY_IMPORTER
+            && ( $has_menu_engine ? sywat_user_can_see_menu( 'admin_history_import', $user_id ) : $can_manage_seasons );
+        $show_admin_roles   = $is_logged_in && ( $has_menu_engine ? sywat_user_can_see_menu( 'admin_roles', $user_id ) : $can_manage_roles );
+        $show_admin_dropdown = ( $show_admin_members || $show_admin_styles || $show_admin_pricing || $show_admin_history || $show_admin_roles );
+
+        // 3. Shops & Clubs Navigation Visibility
+        $show_shops_my_profile = $is_logged_in && ! $is_admin && ! empty( $user_shop_id )
+            && ( $has_menu_engine ? sywat_user_can_see_menu( 'shops_my_profile', $user_id ) : $can_manage_shops );
+        $show_shops_manage_all = $is_logged_in
+            && ( $has_menu_engine ? sywat_user_can_see_menu( 'shops_manage_all', $user_id ) : $can_manage_seasons );
+        $show_shops_public     = ! $is_logged_in || ( $has_menu_engine ? sywat_user_can_see_menu( 'shops_public_directory', $user_id ) : true );
+        $show_shops_dropdown   = ( $show_shops_my_profile || $show_shops_manage_all );
 
         $logo_url = defined( 'SYWAT_PLUGIN_URL' ) ? SYWAT_PLUGIN_URL . 'assets/images/logo.png' : '';
         ?>
@@ -68,59 +97,73 @@ if ( ! function_exists( 'sywat_render_auth_header' ) ) {
                     <nav class="sywat-auth-nav-track" aria-label="Primary Navigation">
 
                         <!-- 1. Tournaments & Schedule Dropdown (Public & Staff) -->
-                        <div class="sywat-auth-dropdown">
-                            <button type="button" class="sywat-auth-nav-link sywat-auth-dropdown-toggle" data-sywat-action="toggle-auth-dropdown" aria-expanded="false">
-                                🎯 Tournaments <span class="sywat-dropdown-caret" aria-hidden="true">▼</span>
-                            </button>
-                            <div class="sywat-auth-dropdown-menu">
-                                <a href="<?php echo esc_url( sywat_page_url( 'schedule' ) ); ?>">
-                                    📅 Season Schedule
-                                </a>
-                                <a href="<?php echo esc_url( sywat_page_url( 'results' ) ); ?>">
-                                    🏆 Results &amp; Standings
-                                </a>
-                                <?php if ( $can_manage_tournaments ) : ?>
-                                    <a href="<?php echo esc_url( sywat_page_url( 'manage_tournaments' ) ); ?>">
-                                        🎯 Tournament Portal
-                                    </a>
-                                <?php elseif ( $can_access_desk ) : ?>
-                                    <a href="<?php echo esc_url( sywat_page_url( 'desk' ) ); ?>">
-                                        📋 Check-In &amp; Scores
-                                    </a>
-                                <?php elseif ( $can_edit_scores ) : ?>
-                                    <a href="<?php echo esc_url( sywat_page_url( 'enter_scores' ) ); ?>">
-                                        ✏️ Enter Scores
-                                    </a>
-                                <?php endif; ?>
+                        <?php if ( $show_tourn_dropdown ) : ?>
+                            <div class="sywat-auth-dropdown">
+                                <button type="button" class="sywat-auth-nav-link sywat-auth-dropdown-toggle" data-sywat-action="toggle-auth-dropdown" aria-expanded="false">
+                                    🎯 Tournaments <span class="sywat-dropdown-caret" aria-hidden="true">▼</span>
+                                </button>
+                                <div class="sywat-auth-dropdown-menu">
+                                    <?php if ( $show_tourn_schedule ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'schedule' ) ); ?>">
+                                            📅 Season Schedule
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_tourn_results ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'results' ) ); ?>">
+                                            🏆 Results &amp; Standings
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_tourn_portal ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'manage_tournaments' ) ); ?>">
+                                            🎯 Tournament Portal
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_tourn_desk ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'desk' ) ); ?>">
+                                            📋 Check-In &amp; Scores
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_tourn_scores ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'enter_scores' ) ); ?>">
+                                            ✏️ Enter Scores
+                                        </a>
+                                    <?php endif; ?>
+                                </div>
                             </div>
-                        </div>
+                        <?php endif; ?>
 
-                        <!-- 2. Administrative Dropdown (Global Admins & Webmasters Only) -->
-                        <?php if ( $can_manage_seasons ) : ?>
+                        <!-- 2. Administrative Dropdown (Auto-hides if role has zero visible admin items) -->
+                        <?php if ( $show_admin_dropdown ) : ?>
                             <div class="sywat-auth-dropdown">
                                 <button type="button" class="sywat-auth-nav-link sywat-auth-dropdown-toggle" data-sywat-action="toggle-auth-dropdown" aria-expanded="false">
                                     ⚙️ Administration <span class="sywat-dropdown-caret" aria-hidden="true">▼</span>
                                 </button>
                                 <div class="sywat-auth-dropdown-menu">
-                                    <a href="<?php echo esc_url( sywat_page_url( 'member_directory' ) ); ?>">
-                                        👥 Member Directory
-                                    </a>
-                                    <a href="<?php echo esc_url( sywat_page_url( 'shooting_styles' ) ); ?>">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <circle cx="12" cy="12" r="10"></circle>
-                                            <circle cx="12" cy="12" r="6"></circle>
-                                            <circle cx="12" cy="12" r="2"></circle>
-                                        </svg>
-                                        Shooting Styles &amp; Rules
-                                    </a>
-                                    <a href="<?php echo esc_url( sywat_page_url( 'pricing' ) ); ?>">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                            <line x1="12" y1="1" x2="12" y2="23"></line>
-                                            <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-                                        </svg>
-                                        Pricing &amp; Round Formats
-                                    </a>
-                                    <?php if ( defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) && SYWAT_ENABLE_HISTORY_IMPORTER ) : ?>
+                                    <?php if ( $show_admin_members ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'member_directory' ) ); ?>">
+                                            👥 Member Directory
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_admin_styles ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'shooting_styles' ) ); ?>">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <circle cx="12" cy="12" r="10"></circle>
+                                                <circle cx="12" cy="12" r="6"></circle>
+                                                <circle cx="12" cy="12" r="2"></circle>
+                                            </svg>
+                                            Shooting Styles &amp; Rules
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_admin_pricing ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'pricing' ) ); ?>">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <line x1="12" y1="1" x2="12" y2="23"></line>
+                                                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                                            </svg>
+                                            Pricing &amp; Round Formats
+                                        </a>
+                                    <?php endif; ?>
+                                    <?php if ( $show_admin_history ) : ?>
                                         <a href="<?php echo esc_url( sywat_page_url( 'history_import' ) ); ?>">
                                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -130,35 +173,42 @@ if ( ! function_exists( 'sywat_render_auth_header' ) ) {
                                             Import TFAA History
                                         </a>
                                     <?php endif; ?>
+                                    <?php if ( $show_admin_roles ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'manage_roles' ) ); ?>">
+                                            🛡️ Roles &amp; Permissions
+                                        </a>
+                                    <?php endif; ?>
                                 </div>
                             </div>
                         <?php endif; ?>
 
-                        <!-- 3. Shops & Clubs Navigation Item (Dropdown for Authorized Shop/Season Staff, Direct Link for Members & Public) -->
-                        <?php if ( $can_manage_shops || $can_manage_seasons ) : ?>
+                        <!-- 3. Shops & Clubs Navigation Item -->
+                        <?php if ( $show_shops_dropdown ) : ?>
                             <div class="sywat-auth-dropdown">
                                 <button type="button" class="sywat-auth-nav-link sywat-auth-dropdown-toggle" data-sywat-action="toggle-auth-dropdown" aria-expanded="false">
                                     🎯 Shops &amp; Clubs <span class="sywat-dropdown-caret" aria-hidden="true">▼</span>
                                 </button>
                                 <div class="sywat-auth-dropdown-menu">
-                                    <?php if ( $can_manage_shops && ! $is_admin && ! empty( $user_shop_id ) ) : ?>
+                                    <?php if ( $show_shops_my_profile ) : ?>
                                         <a href="<?php echo esc_url( add_query_arg( 'edit_shop', rawurlencode( $user_shop_id ), sywat_page_url( 'manage_shops' ) ) ); ?>">
                                             🎯 My Shop / Club Profile
                                         </a>
                                     <?php endif; ?>
 
-                                    <?php if ( $can_manage_seasons ) : ?>
+                                    <?php if ( $show_shops_manage_all ) : ?>
                                         <a href="<?php echo esc_url( sywat_page_url( 'manage_shops' ) ); ?>">
                                             ⚙️ Shops &amp; Clubs Management
                                         </a>
                                     <?php endif; ?>
 
-                                    <a href="<?php echo esc_url( sywat_page_url( 'shops_public' ) ); ?>">
-                                        🌐 View Public Directory
-                                    </a>
+                                    <?php if ( $show_shops_public ) : ?>
+                                        <a href="<?php echo esc_url( sywat_page_url( 'shops_public' ) ); ?>">
+                                            🌐 View Public Directory
+                                        </a>
+                                    <?php endif; ?>
                                 </div>
                             </div>
-                        <?php else : ?>
+                        <?php elseif ( $show_shops_public ) : ?>
                             <a href="<?php echo esc_url( sywat_page_url( 'shops_public' ) ); ?>" class="sywat-auth-nav-link">
                                 🎯 Shops &amp; Clubs
                             </a>

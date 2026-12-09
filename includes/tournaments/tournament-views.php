@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Master Admin Portal Views & Navigation Tabs
  * Path: includes/tournaments/tournament-views.php
- * Description: Renders the Manage Tournaments & Seasons portal with deferred POST-only pre-action registration loading (eliminating duplicate full-table scans on GET requests), canonical active/selected season resolution from sywat_get_master_portal_data(), explicit front-end Season filter form routing with filter_season preservation across row action links, single-pass O(R) pre-indexed tournament, line occupancy, and recorded-score counters, live Public Online Registration status indicators, flush-left side-by-side Volunteer Hub and score-gated Season Standings status pills (remaining Standings Pending until published via global Push Weekend Standings), clickable Waitlist pills, tournament-level Waitlist action buttons, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal).
- * Compliance: Pure view layer — zero output at include time, zero inline style attributes, O(R) pre-indexed counters, omitted closing PHP tag.
+ * Description: Renders the Manage Tournaments & Seasons portal with zero direct get_option() calls or N+1 option loops inside views, canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ), read-only Season selector access for Shop Managers so they can inspect any season with events while keeping admin actions and Create/Import/Delete Tournament controls gated by granular Roles Manager capabilities (sywat_can_create_import_tournaments), single-pass O(R) pre-indexed tournament, line occupancy, and recorded-score counters, live Public Online Registration status indicators, score-gated Season Standings status pills (with the retired Volunteer Hub toggles and Deactivate All Hubs button removed), clickable Waitlist pills, tournament-level Waitlist action buttons, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal).
+ * Compliance: Pure view layer — zero output at include time, zero inline style attributes, zero $wpdb/get_option()/get_user_meta() calls, O(R) pre-indexed counters, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.22.3
+ * Version: 7.25.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,6 +13,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 if ( ! function_exists( 'render_sywat_master_portal' ) ) {
+    /**
+     * Render the Manage Tournaments & Seasons portal shortcode ([sywat_manage_tournaments]).
+     *
+     * @return string Buffered HTML markup.
+     */
     function render_sywat_master_portal() {
         // Enforce Central Permission Check
         if ( ! sywat_can_manage_tournaments() ) {
@@ -21,47 +26,56 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
 
         ob_start();
 
-        // 1. Initial Permission & Role Data for POST Handling
-        $can_manage_seasons = function_exists( 'sywat_can_manage_seasons' ) ? sywat_can_manage_seasons() : current_user_can( 'manage_options' );
-        $user_shop_id       = function_exists( 'sywat_get_user_shop_id' ) ? sywat_get_user_shop_id() : '';
-
         $notice     = '';
         $active_tab = isset( $_REQUEST['tab'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['tab'] ) ) : 'manage';
 
-        // 2. Execute POST Actions FIRST (load mutable collections only on valid POST requests)
+        // 1. Validate POST nonce and execute POST actions via pre-action data bundle (zero get_option() in view)
         $is_valid_nonce = ( isset( $_POST['sywat_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ), 'sywat_desk_action' ) )
                        || ( isset( $_POST['sywat_import_schedule_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['sywat_import_schedule_nonce'] ) ), 'sywat_import_schedule_nonce' ) )
                        || ( isset( $_POST['sywat_confirm_schedule_nonce'] ) && wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['sywat_confirm_schedule_nonce'] ) ), 'sywat_confirm_schedule_nonce' ) );
 
-        $action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
+        $action         = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
+        $did_post_write = false;
 
         if ( $_SERVER['REQUEST_METHOD'] === 'POST' && $action && ! $is_valid_nonce && $action !== 'cancel' ) {
             $notice = '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Security token expired. Please refresh the page and try again.</div>';
         } elseif ( $_SERVER['REQUEST_METHOD'] === 'POST' && $is_valid_nonce ) {
-            $tournaments        = get_option( 'sywat_tournaments_list', array() );
-            $active_tournaments = get_option( 'sywat_active_tournaments', array() );
-            $registrations      = function_exists( 'sywat_get_all_registrations' ) ? sywat_get_all_registrations( $tournaments ) : array();
+            $pre_data           = sywat_get_master_portal_data();
+            $pre_tournaments    = $pre_data['tournaments'];
+            $pre_active_tourns  = isset( $pre_data['active_tournaments'] ) && is_array( $pre_data['active_tournaments'] ) ? $pre_data['active_tournaments'] : array();
+            $pre_registrations  = $pre_data['registrations'];
+            $pre_manage_seasons = $pre_data['can_manage_seasons'];
+            $pre_user_shop_id   = $pre_data['user_shop_id'];
 
             if ( function_exists( 'sywat_handle_tournament_post_actions' ) ) {
-                $notice = sywat_handle_tournament_post_actions( $tournaments, $active_tournaments, $registrations, $can_manage_seasons, $user_shop_id );
+                $notice         = sywat_handle_tournament_post_actions( $pre_tournaments, $pre_active_tourns, $pre_registrations, $pre_manage_seasons, $pre_user_shop_id );
+                $did_post_write = true;
             }
         }
 
-        // 3. Fetch fresh master portal data bundle AFTER actions mutate database (100% Pure Read-Only)
+        // 2. Fetch fresh master portal data bundle (re-fetched when a POST action mutated state)
         $data = sywat_get_master_portal_data();
+        if ( $did_post_write ) {
+            $data = sywat_get_master_portal_data();
+        }
 
-        $can_manage_seasons = $data['can_manage_seasons'];
-        $can_access_desk    = $data['can_access_desk'];
-        $can_edit_scores    = $data['can_edit_scores'];
-        $user_shop_id       = $data['user_shop_id'];
-        $all_shops          = $data['all_shops'];
-        $seasons            = $data['seasons'];
-        $tournaments        = $data['tournaments'];
-        $active_tournaments = $data['active_tournaments'];
-        $registrations      = $data['registrations'];
-        $scoped_tournaments = $data['scoped_tournaments'];
-        $filter_shops       = $data['filter_shops'];
-        $tfaa_count         = $data['tfaa_count'];
+        $can_manage_seasons            = $data['can_manage_seasons'];
+        $can_create_import_tournaments = function_exists( 'sywat_can_create_import_tournaments' )
+            ? sywat_can_create_import_tournaments()
+            : $can_manage_seasons;
+        $can_view_all_shops            = ! empty( $data['can_view_all_shops'] )
+            ? (bool) $data['can_view_all_shops']
+            : ( function_exists( 'sywat_can_view_all_shops' ) && sywat_can_view_all_shops() );
+        $can_access_desk               = $data['can_access_desk'];
+        $can_edit_scores               = $data['can_edit_scores'];
+        $can_sync_tfaa                 = function_exists( 'sywat_can_sync_tfaa_scores' ) ? sywat_can_sync_tfaa_scores() : $can_manage_seasons;
+        $can_push_standings            = function_exists( 'sywat_can_push_standings' ) ? sywat_can_push_standings() : $can_manage_seasons;
+        $user_shop_id                  = $data['user_shop_id'];
+        $all_shops                     = $data['all_shops'];
+        $seasons                       = $data['seasons'];
+        $tournaments                   = $data['tournaments'];
+        $registrations                 = $data['registrations'];
+        $scoped_tournaments            = $data['scoped_tournaments'];
 
         // Use canonical selected season resolved by sywat_get_master_portal_data()
         $selected_season = ! empty( $data['selected_season'] )
@@ -70,13 +84,13 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
         if ( empty( $selected_season ) && ! empty( $seasons ) ) {
             foreach ( $seasons as $s_slug => $s_data ) {
                 if ( is_array( $s_data ) && isset( $s_data['status'] ) && $s_data['status'] === 'active' ) {
-                    $selected_season = $s_slug;
+                    $selected_season = (string) $s_slug;
                     break;
                 }
             }
             if ( empty( $selected_season ) ) {
                 reset( $seasons );
-                $selected_season = key( $seasons );
+                $selected_season = (string) key( $seasons );
             }
         }
 
@@ -96,12 +110,12 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
         }
 
         // Build list of unique TFAA districts & pre-resolve shooting lines across scoped tournaments
-        $filter_districts        = array();
-        $scoped_lines_by_tourn   = array();
-        $scoped_line_titles      = array();
-        $tourn_valid_line_idxs   = array();
-        $tourn_line_name_to_idx  = array();
-        $tourn_counts            = array();
+        $filter_districts       = array();
+        $scoped_lines_by_tourn  = array();
+        $scoped_line_titles     = array();
+        $tourn_valid_line_idxs  = array();
+        $tourn_line_name_to_idx = array();
+        $tourn_counts           = array();
 
         $normalize_line_title = function( $line, $idx ) {
             $day_str    = isset( $line['day'] ) ? $line['day'] : '';
@@ -116,7 +130,9 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
         };
 
         foreach ( $scoped_tournaments as $t_name => $t_info ) {
-            $s_id   = sywat_get_tournament_shop_id( $t_info );
+            $s_id   = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_info, $t_name, $all_shops )
+                : ( is_array( $t_info ) && ! empty( $t_info['shop_id'] ) ? (string) $t_info['shop_id'] : '' );
             $d_name = '';
 
             if ( ! empty( $s_id ) && isset( $all_shops[ $s_id ]['district'] ) && ! empty( $all_shops[ $s_id ]['district'] ) ) {
@@ -135,8 +151,8 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                 $filter_districts[] = $d_name;
             }
 
-            $t_key                        = strtolower( trim( (string) $t_name ) );
-            $t_lines                      = sywat_get_tournament_lines( $t_info );
+            $t_key                            = strtolower( trim( (string) $t_name ) );
+            $t_lines                          = sywat_get_tournament_lines( $t_info );
             $scoped_lines_by_tourn[ $t_name ] = $t_lines;
             $scoped_line_titles[ $t_name ]    = array();
             $tourn_valid_line_idxs[ $t_key ]  = array();
@@ -153,10 +169,10 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                     $idx_str    = (string) $idx;
                     $line_title = $normalize_line_title( $line, $idx );
 
-                    $scoped_line_titles[ $t_name ][ $idx_str ]                    = $line_title;
-                    $tourn_valid_line_idxs[ $t_key ][ $idx_str ]                  = true;
+                    $scoped_line_titles[ $t_name ][ $idx_str ]                             = $line_title;
+                    $tourn_valid_line_idxs[ $t_key ][ $idx_str ]                           = true;
                     $tourn_line_name_to_idx[ $t_key ][ strtolower( trim( $line_title ) ) ] = $idx_str;
-                    $tourn_counts[ $t_key ]['lines'][ $idx_str ]                  = array(
+                    $tourn_counts[ $t_key ]['lines'][ $idx_str ]                           = array(
                         '20yd'     => 0,
                         'Cub'      => 0,
                         'waitlist' => 0,
@@ -227,6 +243,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
             $manage_base_url = add_query_arg( 'filter_season', $selected_season, $manage_base_url );
         }
         $season_query_suffix = ! empty( $selected_season ) ? '&filter_season=' . urlencode( $selected_season ) : '';
+        $is_unassigned_shop  = ( ! $can_view_all_shops && $user_shop_id === '' );
         ?>
 
         <div class="sywat-wrap">
@@ -264,7 +281,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                         <div class="sywat-table-header-controls">
                             <!-- Sub-wrapper 1: Filters (Season Dropdown) -->
                             <div class="sywat-table-header-filters">
-                                <?php if ( $can_manage_seasons && ! empty( $seasons ) ) : ?>
+                                <?php if ( ! empty( $seasons ) ) : ?>
                                     <form method="get" action="<?php echo esc_url( $manage_page_url ); ?>">
                                         <div class="sywat-field-group">
                                             <label for="sywat_select_season">Season:</label>
@@ -288,7 +305,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                 <!-- Global Master Desk Security Nonce Field for JS AJAX Engines -->
                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
 
-                                <?php if ( $can_manage_seasons && ! empty( $seasons ) ) : ?>
+                                <?php if ( $can_sync_tfaa && ! empty( $seasons ) ) : ?>
                                     <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>">
                                         <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                         <input type="hidden" name="sywat_action" value="sync_season_tfaa_urls">
@@ -298,12 +315,14 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                 <?php endif; ?>
 
                                 <!-- Global Bulk Sync Tournaments with Configured Results Links (Asynchronous Modal Launch) -->
-                                <?php if ( $can_manage_seasons ) : ?>
+                                <?php if ( $can_sync_tfaa ) : ?>
                                     <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-sync" onclick="sywatOpenTfaaSyncModal()" title="Pull latest scores from TFAA for all tournaments with configured results links">Sync TFAA Scores</button>
                                 <?php endif; ?>
 
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-import" onclick="openImportScheduleModal()">Bulk Import Schedule</button>
-                                <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="openAddTournamentModal()">Add Tournament</button>
+                                <?php if ( $can_create_import_tournaments ) : ?>
+                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-import" onclick="openImportScheduleModal()">Bulk Import Schedule</button>
+                                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="openAddTournamentModal()">Add Tournament</button>
+                                <?php endif; ?>
                             </div>
 
                         </div>
@@ -334,17 +353,8 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                             </div>
 
                             <div class="sywat-table-header-actions">
-                                <!-- Option 1: Deactivate All Hubs Form -->
-                                <?php if ( $can_manage_seasons ) : ?>
-                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" onsubmit="return confirm('Are you sure you want to deactivate Volunteer Hub visibility across ALL tournaments?');">
-                                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                                        <input type="hidden" name="sywat_action" value="deactivate_all_hubs">
-                                        <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-icon-reset">Deactivate All Hubs</button>
-                                    </form>
-                                <?php endif; ?>
-
                                 <!-- Push Standings Form -->
-                                <?php if ( $can_manage_seasons ) : ?>
+                                <?php if ( $can_push_standings ) : ?>
                                     <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" onsubmit="return confirm('Are you sure you want to push recorded weekend scores for this season to Season Standings? Tournaments with recorded scores will be published to the public leaderboard.');">
                                         <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                         <input type="hidden" name="sywat_action" value="global_push_standings">
@@ -356,14 +366,22 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                         </div>
                     </div>
 
-                    <?php if ( empty( $scoped_tournaments ) ) : ?>
-                        <p class="sywat-score-null">No tournaments found for the selected season. Click on <strong>"Add Tournament"</strong> to configure an event.</p>
+                    <?php if ( $is_unassigned_shop ) : ?>
+                        <div class="sywat-alert sywat-alert-info sywat-mt-3">
+                            Your account does not have an assigned shop or club location yet. Please contact a TFAA administrator to link your account to your location.
+                        </div>
+                    <?php elseif ( empty( $scoped_tournaments ) ) : ?>
+                        <?php if ( $can_create_import_tournaments ) : ?>
+                            <p class="sywat-score-null">No tournaments found for the selected season. Click on <strong>"Add Tournament"</strong> to configure an event.</p>
+                        <?php else : ?>
+                            <p class="sywat-score-null">No tournaments found for the selected season.</p>
+                        <?php endif; ?>
                     <?php else : ?>
                         <div class="sywat-table-responsive">
                             <table class="sywat-table">
                                 <thead>
                                     <tr>
-                                        <th class="sywat-col-tourn">Tournament, Season & Location</th>
+                                        <th class="sywat-col-tourn">Tournament, Season &amp; Location</th>
                                         <th class="sywat-col-center">Line Slot Availability (20yd / Cub)</th>
                                         <th class="sywat-col-center sywat-col-action">Tournament Actions</th>
                                     </tr>
@@ -373,8 +391,10 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                         <?php
                                             $t_key         = strtolower( trim( (string) $t_name ) );
                                             $t_lines       = isset( $scoped_lines_by_tourn[ $t_name ] ) ? $scoped_lines_by_tourn[ $t_name ] : sywat_get_tournament_lines( $t_data );
-                                            $t_shop_id     = sywat_get_tournament_shop_id( $t_data );
-                                            $t_season_slug = sywat_get_tournament_season_slug( $t_data );
+                                            $t_shop_id     = function_exists( 'sywat_get_tournament_shop_id' )
+                                                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                                                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? (string) $t_data['shop_id'] : '' );
+                                            $t_season_slug = sywat_get_tournament_season_slug( $t_data, $selected_season );
                                             $t_season_name = isset( $seasons[ $t_season_slug ]['name'] ) ? $seasons[ $t_season_slug ]['name'] : $t_season_slug;
 
                                             // Dynamic Host Shop Name Resolution via 4-Tier Waterfall
@@ -396,15 +416,14 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                             $s_date     = ( is_array( $t_data ) && isset( $t_data['start_date'] ) ) ? $t_data['start_date'] : '';
                                             $e_date     = ( is_array( $t_data ) && isset( $t_data['end_date'] ) ) ? $t_data['end_date'] : '';
                                             $disp_dates = sywat_format_tournament_dates( $s_date, $e_date );
-                                            if ( empty( $disp_dates ) ) {
-                                                $disp_dates = get_option( 'sywat_dates_' . sanitize_title( $t_name ), 'Dates Not Set' );
+                                            if ( $disp_dates === '' ) {
+                                                $disp_dates = 'Dates Not Set';
                                             }
 
                                             $line_count           = is_array( $t_lines ) ? count( $t_lines ) : 0;
                                             $reg_count            = isset( $tourn_counts[ $t_key ]['active'] ) ? $tourn_counts[ $t_key ]['active'] : 0;
                                             $total_tourn_waitlist = isset( $tourn_counts[ $t_key ]['waitlist'] ) ? $tourn_counts[ $t_key ]['waitlist'] : 0;
                                             $has_recorded_scores  = ! empty( $tourn_counts[ $t_key ]['has_scores'] );
-                                            $is_active_hub        = in_array( $t_name, $active_tournaments, true );
                                             $is_scores_published  = ( $has_recorded_scores && is_array( $t_data ) && ! empty( $t_data['scores_published'] ) );
 
                                             // Resolve TFAA Link Status Indicator
@@ -429,7 +448,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                 : '';
                                         ?>
                                         <tr class="sywat-tournament-row" data-name="<?php echo esc_attr( strtolower( $t_name ) ); ?>" data-shop="<?php echo esc_attr( strtolower( $t_shop_name ) ); ?>" data-district="<?php echo esc_attr( strtolower( $t_district ) ); ?>">
-                                            <!-- Column 1: Metadata, Volunteer Hub Toggle & Season Standings Status -->
+                                            <!-- Column 1: Metadata & Season Standings Status -->
                                             <td>
                                                 <strong class="sywat-tourn-title"><?php echo esc_html( $t_name ); ?></strong>
                                                 <div class="sywat-tourn-season">🏆 <?php echo esc_html( $t_season_name ); ?></div>
@@ -453,20 +472,9 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                     <div class="sywat-tourn-tfaa-link sywat-label-subtext">Public Reg: Off</div>
                                                 <?php endif; ?>
 
-                                                <!-- Volunteer Hub Toggle & Season Standings Status Pills -->
-                                                <div class="sywat-table-header-actions sywat-mt-3">
-                                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>">
-                                                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                                                        <input type="hidden" name="sywat_action" value="toggle_active_tournament">
-                                                        <input type="hidden" name="tournament_name" value="<?php echo esc_attr( $t_name ); ?>">
-                                                        <?php if ( $is_active_hub ) : ?>
-                                                            <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-sm" title="Visible in Volunteer Hub">🟢 Hub Active</button>
-                                                        <?php else : ?>
-                                                            <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-sm" title="Click to activate in Volunteer Hub">⚪ Hub Hidden</button>
-                                                        <?php endif; ?>
-                                                    </form>
-
-                                                    <?php if ( $can_manage_seasons ) : ?>
+                                                <!-- Season Standings Status Pill -->
+                                                <?php if ( $can_push_standings ) : ?>
+                                                    <div class="sywat-table-header-actions sywat-mt-3">
                                                         <?php if ( $is_scores_published ) : ?>
                                                             <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>">
                                                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
@@ -477,8 +485,8 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                         <?php else : ?>
                                                             <span class="sywat-btn sywat-btn-secondary sywat-btn-sm" title="<?php echo esc_attr( $has_recorded_scores ? 'Scores entered — click Push Weekend Standings to publish to Season Standings' : 'No scores entered yet — unpublished' ); ?>">⚪ Standings Pending</span>
                                                         <?php endif; ?>
-                                                    <?php endif; ?>
-                                                </div>
+                                                    </div>
+                                                <?php endif; ?>
                                             </td>
 
                                             <!-- Column 2: 2-Column Line Slot Capacity Grid -->
@@ -536,7 +544,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                     <a href="?tab=manage&view_tournament=<?php echo urlencode( $t_name ); ?>&modal_action=print<?php echo esc_attr( $season_query_suffix ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-print sywat-btn-full">Print Roster</a>
                                                     <a href="?tab=manage&view_tournament=<?php echo urlencode( $t_name ); ?>&modal_action=invoice<?php echo esc_attr( $season_query_suffix ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-invoice sywat-btn-full">Generate Invoice</a>
 
-                                                    <?php if ( ! empty( $tfaa_link ) && $can_manage_seasons ) : ?>
+                                                    <?php if ( ! empty( $tfaa_link ) && $can_sync_tfaa ) : ?>
                                                         <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" class="sywat-table-action-form">
                                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                             <input type="hidden" name="sywat_action" value="sync_tfaa_single">
@@ -547,12 +555,14 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
 
                                                     <a href="?edit_tournament_modal=<?php echo urlencode( $t_name ); ?><?php echo esc_attr( $season_query_suffix ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit sywat-btn-full">Edit Tournament</a>
 
-                                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to delete \'<?php echo esc_js( $t_name ); ?>\'? This permanently purges all registered archers.');">
-                                                        <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                                                        <input type="hidden" name="sywat_action" value="delete_tournament">
-                                                        <input type="hidden" name="tournament_name" value="<?php echo esc_attr( $t_name ); ?>">
-                                                        <button type="submit" class="sywat-btn sywat-btn-danger sywat-btn-icon-delete sywat-btn-full">Delete Tournament</button>
-                                                    </form>
+                                                    <?php if ( $can_create_import_tournaments ) : ?>
+                                                        <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to delete \'<?php echo esc_js( $t_name ); ?>\'? This permanently purges all registered archers.');">
+                                                            <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
+                                                            <input type="hidden" name="sywat_action" value="delete_tournament">
+                                                            <input type="hidden" name="tournament_name" value="<?php echo esc_attr( $t_name ); ?>">
+                                                            <button type="submit" class="sywat-btn sywat-btn-danger sywat-btn-icon-delete sywat-btn-full">Delete Tournament</button>
+                                                        </form>
+                                                    <?php endif; ?>
                                                 </div>
                                             </td>
                                         </tr>
@@ -569,7 +579,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
             if ( function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                 sywat_render_add_edit_tournament_modal( $data );
             }
-            if ( function_exists( 'sywat_render_import_schedule_modal' ) ) {
+            if ( $can_create_import_tournaments && function_exists( 'sywat_render_import_schedule_modal' ) ) {
                 sywat_render_import_schedule_modal( $data );
             }
             if ( function_exists( 'sywat_render_delegated_modal_container' ) ) {

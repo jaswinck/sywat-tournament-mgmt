@@ -3,9 +3,9 @@
  * Shared Common Helper: Unified Archer Identity & Historical Profile Resolution Engine
  * Path: includes/common/sywat-archer-identity-helpers.php
  * Description: Single-source-of-truth identity normalization (supporting both "First Last" and "Last, First" inputs), smart person-name capitalization (normalizing all-lowercase/all-uppercase name tokens like "W ryan Smith" -> "W Ryan Smith" while preserving intentional mixed-case surnames like "McBride", generational suffixes, and bracketed tags), idempotent "LastName, FirstName" display & surname-sort formatting, given-name/nickname equivalence and stem matching, contact-verified disambiguation (with parent/child first-name protection), highest-category division resolution (max of History vs. DOB so mid-season "shooting up" and birthday "aging up" both resolve accurately), and ambiguity-safe canonical shooter resolution across Member Directory, 18-Month TFAA Standings, and Shop Registration History for Bulk Import, Phone Intake, Online Self-Registration, Walk-Ins, Check-In, and Results.
- * Compliance: Pure helper layer — zero HTML echo, zero direct SQL queries (delegates Member Directory lookup to sywat_get_bulk_member_directory_records()), O(1) request-cached hashtables, omitted closing PHP tag.
+ * Compliance: Pure helper layer — zero HTML echo, zero direct SQL queries, zero direct option/transient lookups (delegates cache reads to sywat-archer-identity-data.php and Member Directory lookups to sywat_get_bulk_member_directory_records()), O(1) request-cached hashtables, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.1
+ * Version: 1.2.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -534,8 +534,8 @@ if ( ! function_exists( 'sywat_are_given_names_compatible' ) ) {
 /**
  * Build and request-cache the unified shooter identity index merging:
  * 1. Member Directory (Primary Heads, Household Dependents, Unassigned Pool)
- * 2. 18-Month TFAA Standings & Historical Shooters (sywat_get_historical_shooters() + sywat_tfaa_cache)
- * 3. Shop Registration History Cache (sywat_history_profiles_cache)
+ * 2. 18-Month TFAA Standings & Historical Shooters (sywat_get_historical_shooters() + sywat_identity_get_tfaa_standings_cache())
+ * 3. Shop Registration History Cache (sywat_identity_get_shop_history_cache())
  *
  * @return array{
  *     records: array<int, array>,
@@ -619,18 +619,18 @@ if ( ! function_exists( 'sywat_get_unified_shooter_identity_index' ) ) {
             }
         }
 
-        // Sources 2 & 3: 18-Month TFAA Standings & Shop Registration History
+        // Sources 2 & 3: 18-Month TFAA Standings & Shop Registration History (delegated to data layer)
         $history_sources = array(
             'tfaa_historical' => array(
                 'data'     => function_exists( 'sywat_get_historical_shooters' ) ? sywat_get_historical_shooters() : array(),
                 'priority' => 2,
             ),
             'tfaa_standings'  => array(
-                'data'     => get_option( 'sywat_tfaa_cache', array() ),
+                'data'     => function_exists( 'sywat_identity_get_tfaa_standings_cache' ) ? sywat_identity_get_tfaa_standings_cache() : array(),
                 'priority' => 2,
             ),
             'shop_history'    => array(
-                'data'     => get_transient( 'sywat_history_profiles_cache' ),
+                'data'     => function_exists( 'sywat_identity_get_shop_history_cache' ) ? sywat_identity_get_shop_history_cache() : array(),
                 'priority' => 1,
             ),
         );

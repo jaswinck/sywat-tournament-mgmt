@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-roster.js
  * Description: Manages the Registered Archer Roster workspace with flicker-free client-side shooting line & live name search filtering, instantaneous client-side Edit Archer modal population from serialized row JSON payloads (eliminating HTTP page-reload flashes), line-scoped family group assignments, multi-round pricing & live balance synchronization, Promotional Free Entry status display, single-prompt confirmations, and database-driven shooting style & age division rule enforcement.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, delegated event listeners, class-based visibility (.active / .sywat-hidden).
- * Version: 7.3.0
+ * Version: 7.3.1
  */
 
 (function() {
@@ -824,13 +824,6 @@
             applyRosterFilters(false);
         } else if (event.target.id === 'edit_balance_due') {
             event.target.dataset.manualOverride = '1';
-        }
-    });
-
-    // Prevent Enter key inside #sywat_roster_filter_form from triggering a full-page GET reload
-    document.addEventListener('keydown', function(event) {
-        if (event.key === 'Enter' && event.target && event.target.id === 'search_shooter') {
-            event.preventDefault();
         }
     });
 

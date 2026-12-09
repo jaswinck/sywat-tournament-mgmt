@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Member & Board Management Portal Views
  * Path: includes/members/members-views.php
- * Description: High-density visual renderers for Member Directory, Board Management, Single-Dashboard Household Roster, and Self-Service Member Household Profile Portal formatted as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last") while preserving canonical "FirstName LastName" storage and modal inputs. Includes administrative batch import triggers, active/expired/unassigned status filters and statistics counters, protected test data reset triggers, Head of Household swapping, flat multi-account type archer directory table loop (Heads, Dependents, and Unassigned Archers), option B role sub-text and active board position label rendering under archer names, robust multi-key user resolution (WP User ID, NFAA ID, System ID), clean View Household navigation routing to the master household dashboard without modal popups, unified Change Household modal popups across both main directory and household dashboard tables, aligned Board Management table view, red unassigned badge formatting, text-overflow-protected status badge rendering, hierarchy-sorted board table rendering, 2-column CSS grid aligned household summary footer with 13px font sizing matching archer table names, slash-delimited contact info formatting, and 1-click household linking triggers.
+ * Description: High-density visual renderers for Member Directory, Board Management, Single-Dashboard Household Roster, and Self-Service Member Household Profile Portal formatted as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last") while preserving canonical "FirstName LastName" storage and modal inputs. Includes Roles Manager capability-gated batch import, reconciliation, household transfer/linking, and reset triggers, custom role directory inclusion, active/expired/unassigned status filters and statistics counters, Head of Household swapping, flat multi-account type archer directory table loop (Heads, Dependents, and Unassigned Archers), role sub-text and active board position label rendering under archer names, robust multi-key user resolution (WP User ID, NFAA ID, System ID), clean View Household navigation routing to the master household dashboard, aligned Board Management table view, hierarchy-sorted board table rendering, and 2-column CSS grid aligned household summary footer.
  * Compliance: Zero inline style attributes. Zero embedded form clutter. Styling driven by centralized SYWAT CSS classes. Delegates statistical metrics calculation engines to members-data.php and status evaluations/sorting to members-helpers.php. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.2.0
+ * Version: 8.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -47,9 +47,10 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
 
         $raw_members     = function_exists( 'sywat_get_all_tfaa_members' ) ? sywat_get_all_tfaa_members() : array();
         $tfaa_role_slugs = function_exists( 'sywat_get_custom_roles_slugs' ) ? sywat_get_custom_roles_slugs() : array();
+        $managed_roles   = function_exists( 'sywat_roles_get_managed_roles' ) ? array_keys( sywat_roles_get_managed_roles() ) : array();
 
-        // Filter registered directory accounts matching TFAA officer/member roles, shop managers, or Administrator
-        $allowed_directory_roles = array_unique( array_merge( (array) $tfaa_role_slugs, array( 'administrator', 'sywat_shop_manager', 'sywat_shop_user' ) ) );
+        // Filter registered directory accounts matching TFAA officer/member roles, shop managers, Administrator, or custom Roles Manager roles
+        $allowed_directory_roles = array_unique( array_merge( (array) $tfaa_role_slugs, (array) $managed_roles, array( 'administrator', 'sywat_shop_manager', 'sywat_shop_user' ) ) );
         $all_members = array();
         if ( is_array( $raw_members ) ) {
             foreach ( $raw_members as $m_user ) {
@@ -112,7 +113,14 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
 
         // Fetch Flat Unified Archer Directory Dataset from members-data.php
         $all_archers = function_exists( 'sywat_get_all_flat_archers' ) ? sywat_get_all_flat_archers() : array();
-        $is_admin    = current_user_can( 'administrator' );
+
+        // Roles Manager capability checks (with administrator fallback)
+        $can_assign_roles = function_exists( 'sywat_can_assign_member_roles' )
+            ? sywat_can_assign_member_roles()
+            : current_user_can( 'administrator' );
+        $can_import_reset = function_exists( 'sywat_can_import_reset_members' )
+            ? sywat_can_import_reset_members()
+            : current_user_can( 'administrator' );
 
         ob_start();
         ?>
@@ -295,7 +303,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                 <div class="sywat-table-actions-vertical">
                                                     <a href="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>&edit_system_id=<?php echo esc_attr( $dep_sys_id ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">Edit Sub-Profile</a>
                                                     
-                                                    <?php if ( $is_admin ): ?>
+                                                    <?php if ( $can_assign_roles ): ?>
                                                         <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>" class="sywat-table-action-form" onsubmit="return confirm('Promote &quot;<?php echo esc_js( $dep_name ); ?>&quot; to Head of Household?');">
                                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                             <input type="hidden" name="sywat_action" value="swap_head_of_household">
@@ -460,7 +468,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                 <div class="sywat-subtitle">Overview of registered TFAA members, contact details, household links, and member status.</div>
                             </div>
                             <div class="sywat-header-inline-controls">
-                                <?php if ( current_user_can( 'administrator' ) ): ?>
+                                <?php if ( $can_import_reset ): ?>
                                     <?php if ( function_exists( 'sywat_render_tfaa_reconcile_modal' ) ): ?>
                                         <a href="?tab=members&subtab=directory&reconcile_tfaa=1" class="sywat-btn sywat-btn-secondary">🧬 Reconcile TFAA Data</a>
                                     <?php endif; ?>
@@ -636,16 +644,16 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                     <div class="sywat-table-actions-vertical">
                                                         <?php if ( $a_type === 'head' ): ?>
                                                             <a href="?tab=members&view=edit_member&edit_member_id=<?php echo esc_attr( $a_uid ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">View Household</a>
-                                                            <?php if ( current_user_can( 'administrator' ) && (string) get_current_user_id() !== (string) $a_uid ): ?>
+                                                            <?php if ( $can_assign_roles && (string) get_current_user_id() !== (string) $a_uid ): ?>
                                                                 <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(<?php echo is_numeric($a_uid) ? intval($a_uid) : 0; ?>, '<?php echo esc_js( $a_name ); ?>')">🔄 Change Household</button>
                                                             <?php endif; ?>
                                                         <?php elseif ( $a_type === 'dependent' ): ?>
                                                             <a href="?tab=members&view=edit_member&edit_member_id=<?php echo esc_attr( $a_head_id ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">View Household</a>
-                                                            <?php if ( current_user_can( 'administrator' ) ): ?>
+                                                            <?php if ( $can_assign_roles ): ?>
                                                                 <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(0, '<?php echo esc_js( $a_name ); ?>', '<?php echo esc_attr( $a_sys_id ); ?>')">🔄 Change Household</button>
                                                             <?php endif; ?>
                                                         <?php else: ?>
-                                                            <?php if ( current_user_can( 'administrator' ) ): ?>
+                                                            <?php if ( $can_assign_roles ): ?>
                                                                 <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(0, '<?php echo esc_js( $a_name ); ?>', '<?php echo esc_attr( $a_sys_id ); ?>')">🔗 Link Household</button>
                                                             <?php endif; ?>
                                                         <?php endif; ?>

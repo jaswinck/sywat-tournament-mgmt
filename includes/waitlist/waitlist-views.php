@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Waitlist Dedicated Management Modal & Trigger Views
  * Path: includes/waitlist/waitlist-views.php
- * Description: Renders the dedicated Waitlist Management Modal (#sywat_waitlist_modal) with uniform-height top filter/move toolbars, FIFO family-grouped queue table displaying archer names as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last"), dynamic Family Cap & round-format indicators, mobile-friendly stacked actions, and reusable clickable waitlist badges/buttons.
- * Compliance: Pure view layer — zero DB writes, zero inline scripts/styles, zero inline event attributes, accessible SVG + text controls, omitted closing PHP tag.
+ * Description: Pure view renderer for the dedicated Waitlist Management Modal (#sywat_waitlist_modal) with uniform-height top filter/move toolbars, URL-encoded tournament query arguments (preserving "&" in tournament titles), controller-injected closed-line state, FIFO family-grouped queue table displaying archer names as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last"), dynamic Family Cap & round-format indicators, mobile-friendly stacked actions, and reusable clickable waitlist badges/buttons.
+ * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero script enqueue calls (handled in class-sywat-waitlist.php), zero inline scripts/styles, zero inline event attributes, accessible SVG + text controls, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 2.3.0
+ * Version: 2.3.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -58,7 +58,7 @@ if ( ! function_exists( 'sywat_waitlist_get_modal_url' ) ) {
         return add_query_arg(
             array(
                 'waitlist_modal'      => '1',
-                'waitlist_tournament' => (string) $tourn_name,
+                'waitlist_tournament' => rawurlencode( (string) $tourn_name ),
                 'waitlist_line'       => (string) $line_idx,
             ),
             $clean_base
@@ -160,7 +160,7 @@ if ( ! function_exists( 'sywat_waitlist_render_context_inputs' ) ) {
  * @param string $filter_line_idx     Current line filter ('all' or numeric line index).
  * @param string $post_action_url     Form submission target URL.
  * @param string $context             Host UI context ('register', 'manage', 'roster', 'checkin').
- * @param array  $extra_context       Optional context values ('return_to', 'search_query', 'close_url').
+ * @param array  $extra_context       Optional context values ('return_to', 'search_query', 'close_url', 'closed_lines').
  * @return void
  */
 if ( ! function_exists( 'sywat_render_waitlist_modal' ) ) {
@@ -169,12 +169,9 @@ if ( ! function_exists( 'sywat_render_waitlist_modal' ) ) {
             return;
         }
 
-        if ( function_exists( 'sywat_enqueue_waitlist_scripts' ) ) {
-            sywat_enqueue_waitlist_scripts();
-        }
-
-        $t_slug           = sanitize_title( $selected_tournament );
-        $closed_lines     = get_option( 'sywat_closed_lines_' . $t_slug, array() );
+        $closed_lines     = ( isset( $extra_context['closed_lines'] ) && is_array( $extra_context['closed_lines'] ) )
+            ? $extra_context['closed_lines']
+            : array();
         $has_lf_formatter = function_exists( 'sywat_format_name_last_first' );
 
         // Resolve active Pricing Profile(s) & Family Cap rules for the selected tournament
@@ -496,7 +493,7 @@ if ( ! function_exists( 'sywat_render_waitlist_modal' ) ) {
                                                 $edit_url = add_query_arg(
                                                     array(
                                                         'tab'             => 'manage',
-                                                        'view_tournament' => $selected_tournament,
+                                                        'view_tournament' => rawurlencode( $selected_tournament ),
                                                         'modal_action'    => 'manage',
                                                         'edit_archer'     => $reg_id,
                                                         'filter_line_idx' => $src_line_idx,

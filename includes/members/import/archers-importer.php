@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Historical Archers Batch Spreadsheet Importer Engine & AJAX Batch API
  * Path: includes/members/import/archers-importer.php
- * Description: High-performance, DRY-refactored 2-step audit preview, batch ingestion, output-buffered AJAX progress chunking engine for ingesting Archers.xlsx / CSV historical data. Features email-first Head of Household sorting, ZipArchive + SimpleXML XLSX parsing, O(1) last-name hashtable indexing, global $wp_hasher class interception, in-memory username map indexing, atomic MySQL transactions with cache and hook suspension, persistent upload staging, step-by-step AJAX progress endpoints, immutable existing Head of Household DB priority locks, and household dependent deduplication guards.
+ * Description: High-performance, DRY-refactored 2-step audit preview, batch ingestion, output-buffered AJAX progress chunking engine for ingesting Archers.xlsx / CSV historical data. Features email-first Head of Household sorting, ZipArchive + SimpleXML XLSX parsing, O(1) last-name hashtable indexing, global $wp_hasher class interception, in-memory username map indexing, atomic MySQL transactions with cache and hook suspension, persistent upload staging, step-by-step AJAX progress endpoints, immutable existing Head of Household DB priority locks, and household dependent deduplication guards. Gated by the dedicated sywat_can_import_reset_members() Roles Manager capability.
  * Compliance: Zero inline styles, zero HTML layout templates. Returns structured alert notices, dedicated preview modal payloads, and JSON AJAX responses.
  * Author: SYWAT Archery
- * Version: 2.4.0
+ * Version: 2.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -599,8 +599,8 @@ if ( ! function_exists( 'sywat_ingest_archer_households_batch' ) ) {
             // STAGE 4: DEPENDENT INGESTION & DEDUPLICATION UNDER PRIMARY ACCOUNT
             // ---------------------------------------------------------------------
             if ( $primary_user_id && ! is_wp_error( $primary_user_id ) && ! empty( $dependents_queue ) ) {
-                $existing_deps = function_exists( 'sywat_get_linked_household_members' ) 
-                    ? sywat_get_linked_household_members( $primary_user_id ) 
+                $existing_deps = function_exists( 'sywat_get_linked_household_members' )
+                    ? sywat_get_linked_household_members( $primary_user_id )
                     : array();
 
                 $existing_dep_map = array();
@@ -701,8 +701,8 @@ if ( ! function_exists( 'sywat_import_archers_spreadsheet' ) ) {
      * @return array|string Array payload for preview modal or alert notice markup for commit.
      */
     function sywat_import_archers_spreadsheet( $file_input, $mode = 'preview' ) {
-        if ( ! current_user_can( 'administrator' ) ) {
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Only administrators can execute batch data imports.</div>';
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_reset_members' ) || ! sywat_can_import_reset_members() ) {
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Member Import / Reset access is required.</div>';
         }
 
         @set_time_limit( 600 );
@@ -793,11 +793,11 @@ if ( ! function_exists( 'sywat_ajax_import_archers_chunk' ) ) {
             wp_send_json_error( array( 'message' => 'Security token expired. Please refresh the page and try again.' ) );
         }
 
-        if ( ! current_user_can( 'administrator' ) ) {
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_reset_members' ) || ! sywat_can_import_reset_members() ) {
             if ( ob_get_length() ) {
                 ob_clean();
             }
-            wp_send_json_error( array( 'message' => 'Access denied. Only administrators can execute batch data imports.' ) );
+            wp_send_json_error( array( 'message' => 'Access denied. Member Import / Reset access is required.' ) );
         }
 
         @set_time_limit( 300 );

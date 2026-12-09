@@ -1,9 +1,9 @@
 /**
- * SYWAT Archery - Check-In Desk AJAX Controller
+ * SYWAT Archery - Check-In Desk AJAX Controller & Live Delta Sync
  * Path: assets/js/sywat-checkin-ajax.js
- * Description: Intercepts #sywat_desk_checkin_form (save_checkin) and .sywat-table-action-form (undo_checkin) submissions via fetch() against admin-ajax.php so check-ins complete in ~150-300ms without full-page reloads. Locks submit triggers immediately ("Saving..."), closes #sywat_checkin_modal on success, updates the target table row, linked household OWE badges, Needs Check-In (N) counter, and Line Capacity Tracker cards in place, and falls back gracefully to standard POST submission if fetch or AJAX config is unavailable.
+ * Description: Intercepts #sywat_desk_checkin_form (save_checkin) and .sywat-table-action-form (undo_checkin) submissions via fetch() against admin-ajax.php so check-ins complete in ~150-300ms without full-page reloads. Forwards expected_version from the target archer row for optimistic locking, handles HTTP 409 stale_write conflicts by refreshing the stale row in place, runs visibility-gated 15-second live delta polling against wp_ajax_sywat_desk_sync_delta so concurrent volunteers see check-ins and deletions in near real-time, and falls back gracefully to standard POST submission if fetch or AJAX config is unavailable.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, class-based visibility (.sywat-hidden / .sywat-dismissing), namespaced under window.SYWAT.checkinAjax, delegated submit listener, zero document-level keydown listeners.
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 (function() {
@@ -11,8 +11,15 @@
 
     window.SYWAT = window.SYWAT || {};
 
-    let inFlightRequest   = false;
+    let inFlightRequest    = false;
+    let inFlightDelta      = false;
     let noticeDismissTimer = null;
+    let deltaPollTimer     = null;
+    let lastSyncTimestamp  = (window.sywatDeskAjax && window.sywatDeskAjax.serverTimestamp)
+        ? String(window.sywatDeskAjax.serverTimestamp)
+        : '';
+
+    const DELTA_POLL_INTERVAL_MS = 15000;
 
     function escapeHtmlAjax(str) {
         if (!str) return '';
@@ -31,6 +38,23 @@
             return window.ajaxurl;
         }
         return '';
+    }
+
+    function getDeskNonce() {
+        if (window.sywatDeskAjax && window.sywatDeskAjax.nonce) {
+            return String(window.sywatDeskAjax.nonce);
+        }
+        const nonceInput = document.querySelector('#sywat_desk_checkin_form input[name="sywat_nonce"]');
+        return nonceInput ? String(nonceInput.value || '') : '';
+    }
+
+    function getRowExpectedVersion(regId) {
+        if (!regId) return '';
+        const selector = '#sywat_desk_archers_table .sywat-archer-row[data-reg-id="' + String(regId).replace(/"/g, '\\"') + '"]';
+        const row      = document.querySelector(selector);
+        if (!row) return '';
+        const ver = parseInt(row.getAttribute('data-version') || '', 10);
+        return (!isNaN(ver) && ver > 0) ? String(ver) : '';
     }
 
     /**
@@ -106,6 +130,9 @@
 
         row.setAttribute('data-line-idx', String(rowData.resolved_line_idx || '0'));
         row.setAttribute('data-needs-checkin', needsCheckin ? '1' : '0');
+        if (rowData.version) {
+            row.setAttribute('data-version', String(rowData.version));
+        }
         if (rowData.search_tokens) {
             row.setAttribute('data-name', String(rowData.search_tokens));
         }
@@ -155,7 +182,7 @@
         const tournEl  = document.getElementById('sywat_selected_tournament');
         const lineEl   = document.getElementById('sywat_selected_line_idx');
         const searchEl = document.getElementById('sywat_search_input');
-        const nonce    = (window.sywatDeskAjax && window.sywatDeskAjax.nonce) ? String(window.sywatDeskAjax.nonce) : '';
+        const nonce    = getDeskNonce();
         const tournVal = tournEl ? String(tournEl.value || '') : '';
         const lineVal  = lineEl ? String(lineEl.value || 'all') : 'all';
         const queryVal = searchEl ? String(searchEl.value || '') : '';
@@ -189,6 +216,22 @@
     }
 
     /**
+     * Remove soft-deleted archer rows returned by live delta sync.
+     */
+    function applyDeletedRows(deletedIds) {
+        if (!Array.isArray(deletedIds) || deletedIds.length === 0) return;
+
+        deletedIds.forEach(function(regId) {
+            if (!regId) return;
+            const selector = '#sywat_desk_archers_table .sywat-archer-row[data-reg-id="' + String(regId).replace(/"/g, '\\"') + '"]';
+            const row      = document.querySelector(selector);
+            if (row) {
+                row.remove();
+            }
+        });
+    }
+
+    /**
      * Update Line Capacity Tracker card badges and open-slot counts in place.
      */
     function applyLineStatsUpdate(lineStats) {
@@ -198,10 +241,10 @@
             const card = document.querySelector('.sywat-tracker-card[data-tracker-line-idx="' + String(lineIdx).replace(/"/g, '\\"') + '"]');
             if (!card) return;
 
-            const stats      = lineStats[lineIdx] || {};
-            const checkedEl  = card.querySelector('[data-tracker-checkedin]');
-            const open20El   = card.querySelector('[data-tracker-20yd]');
-            const openCubEl  = card.querySelector('[data-tracker-cub]');
+            const stats     = lineStats[lineIdx] || {};
+            const checkedEl = card.querySelector('[data-tracker-checkedin]');
+            const open20El  = card.querySelector('[data-tracker-20yd]');
+            const openCubEl = card.querySelector('[data-tracker-cub]');
 
             if (checkedEl) {
                 const cIn  = parseInt(stats.checked_in || 0, 10);
@@ -226,10 +269,14 @@
     }
 
     /**
-     * Apply complete AJAX response payload to the Check-In Desk DOM.
+     * Apply complete AJAX response or live delta sync payload to the Check-In Desk DOM.
      */
     function syncDeskFromAjaxPayload(payload) {
         if (!payload || typeof payload !== 'object') return;
+
+        if (payload.server_timestamp) {
+            lastSyncTimestamp = String(payload.server_timestamp);
+        }
 
         if (payload.existing_families_by_line && typeof payload.existing_families_by_line === 'object') {
             window.existingFamiliesByLine = payload.existing_families_by_line;
@@ -239,6 +286,10 @@
             Object.keys(payload.updated_rows).forEach(function(regId) {
                 applyRowUpdate(payload.updated_rows[regId]);
             });
+        }
+
+        if (Array.isArray(payload.deleted_ids) && payload.deleted_ids.length > 0) {
+            applyDeletedRows(payload.deleted_ids);
         }
 
         if (payload.line_stats) {
@@ -251,7 +302,83 @@
     }
 
     /**
-     * Send Check-In or Undo Check-In form data to admin-ajax.php and update UI in place.
+     * Lightweight live delta poll (wp_ajax_sywat_desk_sync_delta) for multi-volunteer sync.
+     * Skips polling when tab is hidden, another request is in flight, or a modal is open.
+     */
+    function pollDeskDelta(forceNow) {
+        const ajaxUrl = getDeskAjaxEndpoint();
+        const nonce   = getDeskNonce();
+        const tournEl = document.getElementById('sywat_selected_tournament');
+        const tourn   = tournEl ? String(tournEl.value || '').trim() : '';
+
+        if (!ajaxUrl || !nonce || !tourn || typeof window.fetch !== 'function') {
+            return;
+        }
+
+        if (inFlightDelta || (!forceNow && inFlightRequest)) {
+            return;
+        }
+
+        if (!forceNow) {
+            if (document.visibilityState === 'hidden') return;
+            if (document.querySelector('.sywat-modal-backdrop.active')) return;
+        }
+
+        inFlightDelta = true;
+
+        const formData = new FormData();
+        formData.append('action', 'sywat_desk_sync_delta');
+        formData.append('sywat_nonce', nonce);
+        formData.append('tournament', tourn);
+        if (lastSyncTimestamp) {
+            formData.append('since', lastSyncTimestamp);
+        }
+
+        window.fetch(ajaxUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: formData
+        })
+            .then(function(response) { return response.json(); })
+            .then(function(payload) {
+                if (!payload || !payload.success || !payload.data) return;
+                if (payload.data.server_timestamp) {
+                    lastSyncTimestamp = String(payload.data.server_timestamp);
+                }
+                if (payload.data.has_changes) {
+                    syncDeskFromAjaxPayload(payload.data);
+                }
+            })
+            .catch(function() {})
+            .finally(function() {
+                inFlightDelta = false;
+            });
+    }
+
+    function startDeskDeltaPolling() {
+        if (deltaPollTimer || !document.getElementById('sywat_desk_archers_table')) {
+            return;
+        }
+        deltaPollTimer = window.setInterval(function() {
+            pollDeskDelta(false);
+        }, DELTA_POLL_INTERVAL_MS);
+    }
+
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') {
+            pollDeskDelta(false);
+        }
+    });
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startDeskDeltaPolling);
+    } else {
+        startDeskDeltaPolling();
+    }
+
+    /**
+     * Send Check-In or Undo Check-In form data to admin-ajax.php with optimistic locking
+     * (expected_version) and update UI in place.
      */
     function submitDeskAjaxForm(form, wpAction, submitBtn, loadingLabel) {
         const ajaxUrl = getDeskAjaxEndpoint();
@@ -276,8 +403,19 @@
         const formData = new FormData(form);
         formData.set('action', wpAction);
 
-        if (!formData.get('sywat_nonce') && window.sywatDeskAjax && window.sywatDeskAjax.nonce) {
-            formData.set('sywat_nonce', String(window.sywatDeskAjax.nonce));
+        if (!formData.get('sywat_nonce')) {
+            const fallbackNonce = getDeskNonce();
+            if (fallbackNonce) {
+                formData.set('sywat_nonce', fallbackNonce);
+            }
+        }
+
+        const targetRegId = formData.get('reg_id') ? String(formData.get('reg_id')) : '';
+        if (targetRegId && !formData.get('expected_version')) {
+            const expectedVer = getRowExpectedVersion(targetRegId);
+            if (expectedVer) {
+                formData.set('expected_version', expectedVer);
+            }
         }
 
         window.fetch(ajaxUrl, {
@@ -287,20 +425,25 @@
         })
             .then(function(response) {
                 return response.json().then(function(json) {
-                    return { ok: response.ok, json: json };
+                    return { ok: response.ok, status: response.status, json: json };
                 });
             })
             .then(function(result) {
                 const payload = result && result.json ? result.json : null;
                 if (!result.ok || !payload || !payload.success) {
-                    const errMsg = (payload && payload.data && payload.data.message)
-                        ? payload.data.message
+                    const errData = (payload && payload.data && typeof payload.data === 'object') ? payload.data : {};
+                    const errMsg  = errData.message
+                        ? errData.message
                         : 'Unable to save check-in changes. Please try again.';
 
                     if (wpAction === 'sywat_desk_checkin') {
                         showModalAjaxError(errMsg);
                     } else {
                         showDeskAjaxNotice(errMsg, 'error');
+                    }
+
+                    if (result.status === 409 || errData.code === 'stale_write') {
+                        pollDeskDelta(true);
                     }
                     return;
                 }
@@ -369,6 +512,7 @@
     });
 
     window.SYWAT.checkinAjax = {
-        syncDeskFromAjaxPayload: syncDeskFromAjaxPayload
+        syncDeskFromAjaxPayload: syncDeskFromAjaxPayload,
+        pollDeskDelta: pollDeskDelta
     };
 })();

@@ -2,10 +2,10 @@
 /**
  * Shared Module: TFAA Event Score Scraper & Verbatim Sync Engine
  * Path: includes/common/sywat-tfaa-sync.php
- * Description: Standalone TFAA remote HTTP scraper, HTML parser, and verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import, updates matching local pre-registrations unconditionally, imports all TFAA entries verbatim inside an atomic MySQL transaction batch, and executes an Unlock -> Populate -> Lock cycle on all shooting lines so imported scores are immediately protected from accidental online edits.
- * Compliance: Pure backend sync layer — zero HTML echo, DRY reuse of shared identity & style helpers, hoisted match metadata, atomic MySQL transaction batching on multi-row option writes, autoload-disabled lock persistence with object cache invalidation, omitted closing PHP tag.
+ * Description: Standalone TFAA remote HTTP scraper, HTML parser, and 1:1 verbatim sync engine integrated with database-configured shooting styles and age divisions. Resolves parenthetical TFAA style codes (e.g., "(MBH)", "(BHFS)", "(FSLR)") prior to full-text lookup to prevent substring collisions, persists incomplete-round flags ("is_inc") on "[INC]" entries (and preserves manual staff "INC" flags across re-syncs) so Season Standings can exclude partial rounds while preserving individual tournament scorecards, treats texasfieldarchery.org as the authoritative system of record by purging prior TFAA-synced rows on re-import (using canonical ($reg_ids, $tourn_name) batch deletion and a record_json SQL safety sweep), imports all TFAA rows 1:1 verbatim (including same-category "[INC]" + completed rounds), updates matching local pre-registrations unconditionally, persists all entries inside an atomic nested-safe InnoDB transaction batch routed through {$wpdb->prefix}sywat_registrations (with legacy wp_options fallback), acquires per-tournament MySQL advisory locks (sywat_reg_store_acquire_lock), and executes an Unlock -> Populate -> Lock cycle on all shooting lines strictly post-commit so imported scores are protected from accidental online edits.
+ * Compliance: Pure backend sync layer — zero HTML echo, DRY reuse of shared identity & style helpers, hoisted match metadata, per-tournament locking, set-based InnoDB batch persistence (with legacy wp_options fallback), post-commit option/cache writes with autoload = false, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.1.1
+ * Version: 8.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -209,13 +209,14 @@ if ( ! function_exists( 'sywat_parse_tfaa_style' ) ) {
 
 /**
  * Core Universal TFAA Event Score Verbatim Sync Engine.
- * Fetches the authoritative TFAA results page, temporarily unlocks all shooting lines once
- * valid entries are parsed, preserves any manual staff "INC" incomplete-round overrides,
- * purges prior TFAA-imported rows for the tournament, updates any matching local
- * pre-registrations unconditionally with TFAA's current name/division/gender/style/score/is_inc,
- * inserts all remaining TFAA entries verbatim inside an atomic MySQL transaction batch,
- * and re-locks all shooting lines so imported scores cannot be altered online unless
- * explicitly unlocked by an admin or shop manager.
+ * Fetches the authoritative TFAA results page, acquires the per-tournament MySQL advisory lock,
+ * preserves any manual staff "INC" incomplete-round overrides, purges prior TFAA-imported rows
+ * for the tournament (using canonical ($reg_ids, $tourn_name) batch deletion + record_json SQL
+ * safety sweep), imports all TFAA rows 1:1 verbatim (including same-category "[INC]" + completed
+ * rounds), updates any matching local pre-registrations unconditionally with TFAA's current
+ * name/division/gender/style/score/is_inc, persists all updated and newly imported entries
+ * atomically via the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy
+ * wp_options fallback), and updates line locks, score caches, and gender caches strictly post-commit.
  *
  * @param string $t_name Tournament Title/Key Name.
  * @return array         Result payload array containing success boolean, count, and notice message.
@@ -377,101 +378,154 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
             return array( 'success' => false, 'message' => 'No valid archer score rows extracted.' );
         }
 
-        // Auto-Expand Line Capacity
-        $t_lines    = function_exists( 'sywat_get_tournament_lines' ) ? sywat_get_tournament_lines( $t_data ) : ( isset( $t_data['lines'] ) ? $t_data['lines'] : array() );
-        $line_0_idx = ! empty( $t_lines ) ? (string) key( $t_lines ) : '0';
-        sywat_auto_expand_line_capacity( $t_data, $line_0_idx, $cnt_20yd, $cnt_cub, $t_name );
-
-        // Load existing tournament records via indexed single-tournament option prefix
-        $local_regs = array();
-        $db_results = $wpdb->get_results( $wpdb->prepare(
-            "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-            $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%'
-        ) );
-
-        $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-        if ( ! is_array( $master_regs ) ) {
-            $master_regs = array();
+        $lock_acquired = false;
+        if ( function_exists( 'sywat_reg_store_acquire_lock' ) ) {
+            $lock_acquired = sywat_reg_store_acquire_lock( $t_slug, 8 );
+            if ( ! $lock_acquired ) {
+                return array(
+                    'success' => false,
+                    'message' => 'Another staff member is currently updating this tournament\'s roster. Please try again in a moment.',
+                );
+            }
         }
 
-        $scores = get_option( 'sywat_scores_' . $t_slug, array() );
-        if ( ! is_array( $scores ) ) {
-            $scores = array();
-        }
-
-        $gender_cache = get_option( 'sywat_shooter_genders_cache', array() );
-        if ( ! is_array( $gender_cache ) ) {
-            $gender_cache = array();
-        }
-
-        // Hoist normalizers outside entry loop
-        $has_match_keys = function_exists( 'sywat_normalize_archer_match_keys' );
-
-        $normalize_str = function( $str ) {
-            $n = preg_replace( '/\[.*?\]|\(.*?\)/', '', (string) $str );
-            $n = preg_replace( '/[^a-zA-Z0-9\s]/', '', $n );
-            $n = preg_replace( '/\s+/', ' ', $n );
-            return strtolower( trim( $n ) );
-        };
-
-        $get_match_keys = function( $raw_name ) use ( $has_match_keys, $normalize_str ) {
-            if ( $has_match_keys ) {
-                return sywat_normalize_archer_match_keys( $raw_name );
-            }
-            $norm  = $normalize_str( $raw_name );
-            $parts = $norm !== '' ? explode( ' ', $norm ) : array();
-            return array(
-                'exact' => $norm,
-                'fl'    => ( count( $parts ) >= 2 ) ? ( reset( $parts ) . '___' . end( $parts ) ) : $norm,
-            );
-        };
-
-        $normalize_div_key = function( $div_str ) use ( $has_norm_div, $normalize_str ) {
-            $raw = trim( (string) $div_str );
-            if ( $raw !== '' && $raw !== '—' && strcasecmp( $raw, 'No Show' ) !== 0 && $has_norm_div ) {
-                $raw = sywat_shooting_styles_normalize_division( $raw );
-            }
-            return $normalize_str( $raw );
-        };
-
-        $normalize_style_key = function( $style_str ) use ( $has_norm_style, $normalize_str ) {
-            $raw = trim( (string) $style_str );
-            if ( $raw !== '' && $raw !== '—' && strcasecmp( $raw, 'No Show' ) !== 0 && strcasecmp( $raw, 'Guest' ) !== 0 && $has_norm_style ) {
-                $raw = sywat_shooting_styles_normalize_style( $raw );
-            }
-            return $normalize_str( $raw );
-        };
-
-        $locks_key         = 'sywat_locks_' . $t_slug;
-        $now_mysql         = current_time( 'mysql' );
-        $stats_purged      = 0;
-        $stats_updated     = 0;
-        $stats_created     = 0;
-        $used_line_indices = array();
-
-        // Execute Unlock -> Purge -> Upsert -> Lock inside a single atomic MySQL transaction batch
-        $wpdb->query( 'START TRANSACTION' );
+        $locks_key          = 'sywat_locks_' . $t_slug;
+        $now_mysql          = current_time( 'mysql' );
+        $stats_purged       = 0;
+        $stats_updated      = 0;
+        $stats_created      = 0;
+        $used_line_indices  = array();
+        $stale_option_keys  = array();
+        $master_regs        = array();
+        $scores             = array();
+        $gender_cache       = array();
+        $use_innodb_store   = false;
+        $t_lines            = array();
+        $records_to_persist = array();
 
         try {
-            // Step 1 of Lock Lifecycle: Temporarily unlock all shooting lines before populating fresh TFAA scores
-            delete_option( $locks_key );
-            wp_cache_delete( $locks_key, 'options' );
+            // Auto-Expand Line Capacity
+            $t_lines    = function_exists( 'sywat_get_tournament_lines' ) ? sywat_get_tournament_lines( $t_data ) : ( isset( $t_data['lines'] ) ? $t_data['lines'] : array() );
+            $line_0_idx = ! empty( $t_lines ) ? (string) key( $t_lines ) : '0';
+            sywat_auto_expand_line_capacity( $t_data, $line_0_idx, $cnt_20yd, $cnt_cub, $t_name );
+            $all_tournaments[ $t_name ] = $t_data;
 
-            // Snapshot any manually flagged "INC" rounds before purging prior TFAA-imported rows
-            $preserved_inc_by_cat  = array();
-            $preserved_inc_by_name = array();
+            $use_innodb_store = function_exists( 'sywat_reg_store_get_tournament_records' )
+                && function_exists( 'sywat_reg_store_upsert_batch' );
 
-            // Purge all prior TFAA-imported rows for this tournament so TFAA remains a 1:1 verbatim system of record,
-            // while keeping genuine local shop/online pre-registrations intact for matching below.
-            if ( is_array( $db_results ) ) {
-                foreach ( $db_results as $row ) {
-                    $reg_data = maybe_unserialize( $row->option_value );
+            // Load existing tournament records from indexed InnoDB store (or legacy wp_options fallback)
+            $existing_records = array();
+            if ( $use_innodb_store ) {
+                $existing_records = sywat_reg_store_get_tournament_records(
+                    $t_name,
+                    array( 'exclude_historical' => false )
+                );
+            } else {
+                $db_results = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                        $wpdb->esc_like( 'sywat_t_' . $t_slug . '_' ) . '%'
+                    )
+                );
+                if ( is_array( $db_results ) ) {
+                    foreach ( $db_results as $row ) {
+                        $reg_data = maybe_unserialize( $row->option_value );
+                        if ( ! is_array( $reg_data ) ) {
+                            $stale_option_keys[] = (string) $row->option_name;
+                            continue;
+                        }
+                        if ( empty( $reg_data['id'] ) ) {
+                            $reg_data['id'] = str_replace( 'sywat_t_' . $t_slug . '_', '', (string) $row->option_name );
+                        }
+                        $existing_records[] = $reg_data;
+                    }
+                }
+            }
+
+            $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
+            if ( ! is_array( $master_regs ) ) {
+                $master_regs = array();
+            }
+
+            $scores = get_option( 'sywat_scores_' . $t_slug, array() );
+            if ( ! is_array( $scores ) ) {
+                $scores = array();
+            }
+
+            $gender_cache = get_option( 'sywat_shooter_genders_cache', array() );
+            if ( ! is_array( $gender_cache ) ) {
+                $gender_cache = array();
+            }
+
+            // Hoist normalizers outside entry loop
+            $has_match_keys = function_exists( 'sywat_normalize_archer_match_keys' );
+
+            $normalize_str = function( $str ) {
+                $n = preg_replace( '/\[.*?\]|\(.*?\)/', '', (string) $str );
+                $n = preg_replace( '/[^a-zA-Z0-9\s]/', '', $n );
+                $n = preg_replace( '/\s+/', ' ', $n );
+                return strtolower( trim( $n ) );
+            };
+
+            $get_match_keys = function( $raw_name ) use ( $has_match_keys, $normalize_str ) {
+                if ( $has_match_keys ) {
+                    return sywat_normalize_archer_match_keys( $raw_name );
+                }
+                $norm  = $normalize_str( $raw_name );
+                $parts = $norm !== '' ? explode( ' ', $norm ) : array();
+                return array(
+                    'exact' => $norm,
+                    'fl'    => ( count( $parts ) >= 2 ) ? ( reset( $parts ) . '___' . end( $parts ) ) : $norm,
+                );
+            };
+
+            $normalize_div_key = function( $div_str ) use ( $has_norm_div, $normalize_str ) {
+                $raw = trim( (string) $div_str );
+                if ( $raw !== '' && $raw !== '—' && strcasecmp( $raw, 'No Show' ) !== 0 && $has_norm_div ) {
+                    $raw = sywat_shooting_styles_normalize_division( $raw );
+                }
+                return $normalize_str( $raw );
+            };
+
+            $normalize_style_key = function( $style_str ) use ( $has_norm_style, $normalize_str ) {
+                $raw = trim( (string) $style_str );
+                if ( $raw !== '' && $raw !== '—' && strcasecmp( $raw, 'No Show' ) !== 0 && strcasecmp( $raw, 'Guest' ) !== 0 && $has_norm_style ) {
+                    $raw = sywat_shooting_styles_normalize_style( $raw );
+                }
+                return $normalize_str( $raw );
+            };
+
+            $local_regs = array();
+
+            $tx_started = false;
+            if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                $tx_started = sywat_reg_store_begin_transaction();
+            } else {
+                $wpdb->query( 'START TRANSACTION' );
+                $tx_started = true;
+            }
+
+            try {
+                // Snapshot any manually flagged "INC" rounds before purging prior TFAA-imported rows
+                $preserved_inc_by_cat  = array();
+                $preserved_inc_by_name = array();
+                $tfaa_ids_to_purge     = array();
+
+                // Purge all prior TFAA-imported rows for this tournament so TFAA remains a 1:1 verbatim system of record,
+                // while keeping genuine local shop/online pre-registrations intact for matching below.
+                foreach ( $existing_records as $reg_data ) {
                     if ( ! is_array( $reg_data ) ) {
-                        delete_option( $row->option_name );
                         continue;
                     }
 
-                    $r_id           = isset( $reg_data['id'] ) ? (string) $reg_data['id'] : str_replace( 'sywat_t_' . $t_slug . '_', '', (string) $row->option_name );
+                    $r_id = ! empty( $reg_data['id'] )
+                        ? (string) $reg_data['id']
+                        : ( ! empty( $reg_data['reg_id'] ) ? (string) $reg_data['reg_id'] : '' );
+                    if ( $r_id === '' ) {
+                        continue;
+                    }
+
+                    $reg_data['id'] = $r_id;
                     $is_tfaa_origin = ( strpos( $r_id, 'reg_seq_' ) === 0 || ! empty( $reg_data['tfaa_origin'] ) );
                     $was_inc        = ! empty( $reg_data['is_inc'] ) || ( isset( $scores[ $r_id ]['is_inc'] ) && ! empty( $scores[ $r_id ]['is_inc'] ) );
 
@@ -486,8 +540,7 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                     }
 
                     if ( $is_tfaa_origin ) {
-                        delete_option( $row->option_name );
-                        wp_cache_delete( $row->option_name, 'options' );
+                        $tfaa_ids_to_purge[] = $r_id;
                         unset( $master_regs[ $r_id ] );
                         unset( $scores[ $r_id ] );
                         $stats_purged++;
@@ -495,215 +548,279 @@ if ( ! function_exists( 'sywat_sync_tfaa_event_scores' ) ) {
                         $local_regs[ $r_id ] = $reg_data;
                     }
                 }
-            }
 
-            // Pre-compute match metadata for any remaining local shop/online pre-registrations
-            $local_meta         = array();
-            $occupied_by_archer = array();
-
-            foreach ( $local_regs as $r_id => $r ) {
-                $raw_r_name = isset( $r['name'] ) ? $r['name'] : '';
-                $r_keys     = $get_match_keys( $raw_r_name );
-                $archer_sig = ! empty( $r_keys['fl'] ) ? $r_keys['fl'] : $normalize_str( $raw_r_name );
-                $l_idx_str  = isset( $r['line_index'] ) ? (string) $r['line_index'] : '';
-
-                if ( $archer_sig !== '' && $l_idx_str !== '' ) {
-                    $occupied_by_archer[ $archer_sig ][] = $l_idx_str;
-                }
-
-                $local_meta[ $r_id ] = array(
-                    'norm_name'  => $normalize_str( $raw_r_name ),
-                    'keys'       => $r_keys,
-                    'norm_div'   => $normalize_div_key( isset( $r['division'] ) ? $r['division'] : '' ),
-                    'norm_style' => $normalize_style_key( isset( $r['style'] ) ? $r['style'] : '' ),
-                    'is_guest'   => ( isset( $r['type'] ) && $r['type'] === 'Guest' ) || ( isset( $r['style'] ) && $r['style'] === 'Guest' ),
-                );
-            }
-
-            $claimed_local_ids = array();
-            $primary_styles    = array();
-
-            foreach ( $parsed_entries as $entry ) {
-                $norm_name      = $normalize_str( $entry['clean_name'] );
-                $entry_keys     = $get_match_keys( $entry['clean_name'] );
-                $has_fl_pair    = ( $entry_keys['fl'] !== '' && strpos( $entry_keys['fl'], '___' ) !== false );
-                $archer_sig     = ! empty( $entry_keys['fl'] ) ? $entry_keys['fl'] : $norm_name;
-                $norm_div       = $normalize_div_key( $entry['division'] );
-                $norm_style     = $normalize_style_key( $entry['style'] );
-                $entry_is_guest = ! empty( $entry['is_guest'] ) || $entry['style'] === 'Guest';
-
-                $cat_inc_key   = $norm_name . '|||' . $norm_div . '|||' . $norm_style;
-                $preserved_inc = isset( $preserved_inc_by_cat[ $cat_inc_key ] ) || isset( $preserved_inc_by_name[ $norm_name ] );
-                $entry_is_inc  = ( ! empty( $entry['is_inc'] ) || $preserved_inc ) ? 1 : 0;
-
-                if ( ! $entry_is_guest && ! $entry_is_inc && empty( $primary_styles[ $norm_name ] ) ) {
-                    $primary_styles[ $norm_name ] = $entry['style'];
-                }
-
-                $final_style = $entry['style'];
-                if ( $entry_is_guest && $final_style === 'Guest' ) {
-                    $final_style = ! empty( $primary_styles[ $norm_name ] ) ? $primary_styles[ $norm_name ] : 'Guest';
-                }
-
-                // Match against any unclaimed local shop/online pre-registration
-                $matched_reg_id = null;
-                if ( ! empty( $local_meta ) ) {
-                    $match_passes = array( 'exact_cat', 'exact_name', 'fl_cat', 'fl_name' );
-                    foreach ( $match_passes as $pass ) {
-                        foreach ( $local_meta as $r_id => $meta ) {
-                            if ( isset( $claimed_local_ids[ $r_id ] ) ) {
-                                continue;
-                            }
-                            $is_exact = ( $meta['norm_name'] === $norm_name || ( $entry_keys['exact'] !== '' && $meta['keys']['exact'] === $entry_keys['exact'] ) );
-                            $is_fl    = ( $has_fl_pair && isset( $meta['keys']['fl'] ) && $meta['keys']['fl'] === $entry_keys['fl'] );
-                            $same_cat = ( $meta['norm_div'] === $norm_div && $meta['norm_style'] === $norm_style && $meta['is_guest'] === $entry_is_guest );
-
-                            if ( ( $pass === 'exact_cat' && $is_exact && $same_cat )
-                                || ( $pass === 'exact_name' && $is_exact )
-                                || ( $pass === 'fl_cat' && $is_fl && $same_cat )
-                                || ( $pass === 'fl_name' && $is_fl )
-                            ) {
-                                $matched_reg_id = $r_id;
-                                break 2;
-                            }
-                        }
+                if ( $use_innodb_store ) {
+                    if ( ! empty( $tfaa_ids_to_purge ) && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+                        // Canonical signature: ( $reg_ids, $tourn_name )
+                        sywat_reg_store_delete_records_batch( $tfaa_ids_to_purge, $t_name );
                     }
-                }
-
-                if ( $matched_reg_id ) {
-                    // OVERWRITE MATCHING LOCAL RECORD UNCONDITIONALLY WITH TFAA AUTHORITATIVE DATA
-                    $claimed_local_ids[ $matched_reg_id ] = true;
-                    $reg                                  = $local_regs[ $matched_reg_id ];
-                    $matched_was_inc                      = ! empty( $reg['is_inc'] ) ? 1 : 0;
-                    $resolved_is_inc                      = ( $entry_is_inc || $matched_was_inc ) ? 1 : 0;
-
-                    $reg['checked_in'] = 1;
-                    $reg['name']       = $entry['clean_name'];
-                    $reg['division']   = $entry['division'];
-                    $reg['gender']     = $entry['gender'];
-                    $reg['style']      = $final_style;
-                    $reg['distance']   = $entry['distance'];
-                    $reg['score']      = $entry['score'];
-                    $reg['x_count']    = $entry['xs'];
-                    $reg['is_inc']     = $resolved_is_inc;
-
-                    if ( $entry_is_guest ) {
-                        $reg['type'] = 'Guest';
-                    } elseif ( isset( $reg['type'] ) && $reg['type'] === 'Guest' ) {
-                        $reg['type'] = 'Walk-In';
-                    }
-
-                    if ( isset( $reg['line_index'] ) ) {
-                        $used_line_indices[ (string) $reg['line_index'] ] = true;
-                    }
-
-                    update_option( 'sywat_t_' . $t_slug . '_' . $matched_reg_id, $reg, false );
-                    $master_regs[ $matched_reg_id ] = $reg;
-
-                    $scores[ $matched_reg_id ] = array(
-                        'score'    => $entry['score'],
-                        'xs'       => $entry['xs'],
-                        'is_inc'   => $resolved_is_inc,
-                        'saved_at' => $now_mysql,
+                    // Safety SQL sweep inside transaction against real record_json column so zero prior reg_seq_* or tfaa_origin rows survive
+                    $reg_table = $wpdb->prefix . 'sywat_registrations';
+                    $wpdb->query(
+                        $wpdb->prepare(
+                            "DELETE FROM {$reg_table} WHERE tournament_slug = %s AND (reg_id LIKE %s OR record_json LIKE %s)",
+                            $t_slug,
+                            $wpdb->esc_like( 'reg_seq_' ) . '%',
+                            '%' . $wpdb->esc_like( '"tfaa_origin"' ) . '%'
+                        )
                     );
+                } elseif ( ! empty( $tfaa_ids_to_purge ) ) {
+                    foreach ( $tfaa_ids_to_purge as $purge_id ) {
+                        $stale_option_keys[] = 'sywat_t_' . $t_slug . '_' . $purge_id;
+                    }
+                }
 
-                    $stats_updated++;
-                } else {
-                    // INSERT VERBATIM TFAA SCORE RECORD
-                    $assigned_line_idx = $line_0_idx;
-                    $occupied          = isset( $occupied_by_archer[ $archer_sig ] ) ? $occupied_by_archer[ $archer_sig ] : array();
+                // Pre-compute match metadata for any remaining local shop/online pre-registrations
+                $local_meta         = array();
+                $occupied_by_archer = array();
 
-                    if ( ! empty( $t_lines ) ) {
-                        foreach ( $t_lines as $l_idx => $l_data ) {
-                            if ( ! in_array( (string) $l_idx, $occupied, true ) ) {
-                                $assigned_line_idx = (string) $l_idx;
-                                break;
+                foreach ( $local_regs as $r_id => $r ) {
+                    $raw_r_name = isset( $r['name'] ) ? $r['name'] : '';
+                    $r_keys     = $get_match_keys( $raw_r_name );
+                    $archer_sig = ! empty( $r_keys['fl'] ) ? $r_keys['fl'] : $normalize_str( $raw_r_name );
+                    $l_idx_str  = isset( $r['line_index'] ) ? (string) $r['line_index'] : '';
+
+                    if ( $archer_sig !== '' && $l_idx_str !== '' ) {
+                        $occupied_by_archer[ $archer_sig ][] = $l_idx_str;
+                    }
+
+                    $local_meta[ $r_id ] = array(
+                        'norm_name'  => $normalize_str( $raw_r_name ),
+                        'keys'       => $r_keys,
+                        'norm_div'   => $normalize_div_key( isset( $r['division'] ) ? $r['division'] : '' ),
+                        'norm_style' => $normalize_style_key( isset( $r['style'] ) ? $r['style'] : '' ),
+                        'is_guest'   => ( isset( $r['type'] ) && $r['type'] === 'Guest' ) || ( isset( $r['style'] ) && $r['style'] === 'Guest' ),
+                    );
+                }
+
+                $claimed_local_ids = array();
+                $primary_styles    = array();
+
+                foreach ( $parsed_entries as $entry ) {
+                    $norm_name      = $normalize_str( $entry['clean_name'] );
+                    $entry_keys     = $get_match_keys( $entry['clean_name'] );
+                    $has_fl_pair    = ( $entry_keys['fl'] !== '' && strpos( $entry_keys['fl'], '___' ) !== false );
+                    $archer_sig     = ! empty( $entry_keys['fl'] ) ? $entry_keys['fl'] : $norm_name;
+                    $norm_div       = $normalize_div_key( $entry['division'] );
+                    $norm_style     = $normalize_style_key( $entry['style'] );
+                    $entry_is_guest = ! empty( $entry['is_guest'] ) || $entry['style'] === 'Guest';
+
+                    $cat_inc_key   = $norm_name . '|||' . $norm_div . '|||' . $norm_style;
+                    $preserved_inc = isset( $preserved_inc_by_cat[ $cat_inc_key ] ) || isset( $preserved_inc_by_name[ $norm_name ] );
+                    $entry_is_inc  = ( ! empty( $entry['is_inc'] ) || $preserved_inc ) ? 1 : 0;
+
+                    if ( ! $entry_is_guest && ! $entry_is_inc && empty( $primary_styles[ $norm_name ] ) ) {
+                        $primary_styles[ $norm_name ] = $entry['style'];
+                    }
+
+                    $final_style = $entry['style'];
+                    if ( $entry_is_guest && $final_style === 'Guest' ) {
+                        $final_style = ! empty( $primary_styles[ $norm_name ] ) ? $primary_styles[ $norm_name ] : 'Guest';
+                    }
+
+                    // Match against any unclaimed local shop/online pre-registration
+                    $matched_reg_id = null;
+                    if ( ! empty( $local_meta ) ) {
+                        $match_passes = array( 'exact_cat', 'exact_name', 'fl_cat', 'fl_name' );
+                        foreach ( $match_passes as $pass ) {
+                            foreach ( $local_meta as $r_id => $meta ) {
+                                if ( isset( $claimed_local_ids[ $r_id ] ) ) {
+                                    continue;
+                                }
+                                $is_exact = ( $meta['norm_name'] === $norm_name || ( $entry_keys['exact'] !== '' && $meta['keys']['exact'] === $entry_keys['exact'] ) );
+                                $is_fl    = ( $has_fl_pair && isset( $meta['keys']['fl'] ) && $meta['keys']['fl'] === $entry_keys['fl'] );
+                                $same_cat = ( $meta['norm_div'] === $norm_div && $meta['norm_style'] === $norm_style && $meta['is_guest'] === $entry_is_guest );
+
+                                if ( ( $pass === 'exact_cat' && $is_exact && $same_cat )
+                                    || ( $pass === 'exact_name' && $is_exact )
+                                    || ( $pass === 'fl_cat' && $is_fl && $same_cat )
+                                    || ( $pass === 'fl_name' && $is_fl )
+                                ) {
+                                    $matched_reg_id = $r_id;
+                                    break 2;
+                                }
                             }
                         }
                     }
 
-                    if ( $archer_sig !== '' ) {
-                        $occupied_by_archer[ $archer_sig ][] = $assigned_line_idx;
+                    if ( $matched_reg_id ) {
+                        // OVERWRITE MATCHING LOCAL RECORD UNCONDITIONALLY WITH TFAA AUTHORITATIVE DATA
+                        $claimed_local_ids[ $matched_reg_id ] = true;
+                        $reg                                  = $local_regs[ $matched_reg_id ];
+                        $matched_was_inc                      = ! empty( $reg['is_inc'] ) ? 1 : 0;
+                        $resolved_is_inc                      = ( $entry_is_inc || $matched_was_inc ) ? 1 : 0;
+
+                        $reg['tournament'] = $t_name;
+                        $reg['checked_in'] = 1;
+                        $reg['name']       = $entry['clean_name'];
+                        $reg['division']   = $entry['division'];
+                        $reg['gender']     = $entry['gender'];
+                        $reg['style']      = $final_style;
+                        $reg['distance']   = $entry['distance'];
+                        $reg['score']      = $entry['score'];
+                        $reg['x_count']    = $entry['xs'];
+                        $reg['is_inc']     = $resolved_is_inc;
+
+                        if ( $entry_is_guest ) {
+                            $reg['type'] = 'Guest';
+                        } elseif ( isset( $reg['type'] ) && $reg['type'] === 'Guest' ) {
+                            $reg['type'] = 'Walk-In';
+                        }
+
+                        if ( isset( $reg['line_index'] ) ) {
+                            $used_line_indices[ (string) $reg['line_index'] ] = true;
+                        }
+
+                        $records_to_persist[]           = $reg;
+                        $master_regs[ $matched_reg_id ] = $reg;
+
+                        $scores[ $matched_reg_id ] = array(
+                            'score'    => $entry['score'],
+                            'xs'       => $entry['xs'],
+                            'is_inc'   => $resolved_is_inc,
+                            'saved_at' => $now_mysql,
+                        );
+
+                        $stats_updated++;
+                    } else {
+                        // INSERT VERBATIM TFAA SCORE RECORD
+                        $assigned_line_idx = $line_0_idx;
+                        $occupied          = isset( $occupied_by_archer[ $archer_sig ] ) ? $occupied_by_archer[ $archer_sig ] : array();
+
+                        if ( ! empty( $t_lines ) ) {
+                            foreach ( $t_lines as $l_idx => $l_data ) {
+                                if ( ! in_array( (string) $l_idx, $occupied, true ) ) {
+                                    $assigned_line_idx = (string) $l_idx;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if ( $archer_sig !== '' ) {
+                            $occupied_by_archer[ $archer_sig ][] = $assigned_line_idx;
+                        }
+
+                        $used_line_indices[ (string) $assigned_line_idx ] = true;
+
+                        $line_name = isset( $t_lines[ $assigned_line_idx ]['name'] ) ? $t_lines[ $assigned_line_idx ]['name'] : 'Line ' . ( intval( $assigned_line_idx ) + 1 );
+                        $target_id = uniqid( 'reg_seq_' );
+                        $new_type  = $entry_is_guest ? 'Guest' : 'Walk-In';
+
+                        $paid_tier = $has_div_tier
+                            ? sywat_shooting_styles_get_division_rate_tier( $entry['division'] )
+                            : ( in_array( $entry['division'], array( 'Cub (8 - 11)', 'Youth (12 - 14)', 'Young Adult (15 - 17)' ), true ) ? 'Youth' : 'Adult' );
+
+                        $new_reg = array(
+                            'id'          => $target_id,
+                            'tournament'  => $t_name,
+                            'line_index'  => $assigned_line_idx,
+                            'line_name'   => $line_name,
+                            'name'        => $entry['clean_name'],
+                            'phone'       => '',
+                            'distance'    => $entry['distance'],
+                            'type'        => $new_type,
+                            'division'    => $entry['division'],
+                            'gender'      => $entry['gender'],
+                            'style'       => $final_style,
+                            'paid'        => $paid_tier,
+                            'balance_due' => 0.00,
+                            'status'      => 'Pre-Reg',
+                            'checked_in'  => 1,
+                            'score'       => $entry['score'],
+                            'x_count'     => $entry['xs'],
+                            'is_inc'      => $entry_is_inc,
+                            'tfaa_origin' => 1,
+                            'created_at'  => $now_mysql,
+                        );
+
+                        $records_to_persist[]      = $new_reg;
+                        $master_regs[ $target_id ] = $new_reg;
+
+                        $scores[ $target_id ] = array(
+                            'score'    => $entry['score'],
+                            'xs'       => $entry['xs'],
+                            'is_inc'   => $entry_is_inc,
+                            'saved_at' => $now_mysql,
+                        );
+
+                        $stats_created++;
                     }
 
-                    $used_line_indices[ (string) $assigned_line_idx ] = true;
+                    if ( ! empty( $entry['gender'] ) ) {
+                        $gender_cache[ $norm_name ] = $entry['gender'];
+                    }
+                }
 
-                    $line_name = isset( $t_lines[ $assigned_line_idx ]['name'] ) ? $t_lines[ $assigned_line_idx ]['name'] : 'Line ' . ( intval( $assigned_line_idx ) + 1 );
-                    $target_id = uniqid( 'reg_seq_' );
-                    $new_type  = $entry_is_guest ? 'Guest' : 'Walk-In';
-
-                    $paid_tier = $has_div_tier
-                        ? sywat_shooting_styles_get_division_rate_tier( $entry['division'] )
-                        : ( in_array( $entry['division'], array( 'Cub (8 - 11)', 'Youth (12 - 14)', 'Young Adult (15 - 17)' ), true ) ? 'Youth' : 'Adult' );
-
-                    $new_reg = array(
-                        'id'          => $target_id,
-                        'tournament'  => $t_name,
-                        'line_index'  => $assigned_line_idx,
-                        'line_name'   => $line_name,
-                        'name'        => $entry['clean_name'],
-                        'phone'       => '',
-                        'distance'    => $entry['distance'],
-                        'type'        => $new_type,
-                        'division'    => $entry['division'],
-                        'gender'      => $entry['gender'],
-                        'style'       => $final_style,
-                        'paid'        => $paid_tier,
-                        'balance_due' => 0.00,
-                        'status'      => 'Pre-Reg',
-                        'checked_in'  => 1,
-                        'score'       => $entry['score'],
-                        'x_count'     => $entry['xs'],
-                        'is_inc'      => $entry_is_inc,
-                        'tfaa_origin' => 1,
-                        'created_at'  => $now_mysql,
+                // Persist batch to indexed InnoDB store inside transaction
+                if ( ! empty( $records_to_persist ) && $use_innodb_store ) {
+                    $batch_res = sywat_reg_store_upsert_batch(
+                        $t_name,
+                        $records_to_persist,
+                        array( 'tournaments_map' => $all_tournaments )
                     );
-
-                    update_option( 'sywat_t_' . $t_slug . '_' . $target_id, $new_reg, false );
-                    $master_regs[ $target_id ] = $new_reg;
-
-                    $scores[ $target_id ] = array(
-                        'score'    => $entry['score'],
-                        'xs'       => $entry['xs'],
-                        'is_inc'   => $entry_is_inc,
-                        'saved_at' => $now_mysql,
-                    );
-
-                    $stats_created++;
+                    if ( empty( $batch_res['success'] ) ) {
+                        throw new \RuntimeException( ! empty( $batch_res['message'] ) ? (string) $batch_res['message'] : 'Failed to persist TFAA sync batch.' );
+                    }
                 }
 
-                if ( ! empty( $entry['gender'] ) ) {
-                    $gender_cache[ $norm_name ] = $entry['gender'];
+                if ( $tx_started ) {
+                    if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                        sywat_reg_store_commit_transaction();
+                    } else {
+                        $wpdb->query( 'COMMIT' );
+                    }
                 }
-            }
-
-            update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
-            update_option( 'sywat_scores_' . $t_slug, $scores, false );
-            update_option( 'sywat_shooter_genders_cache', $gender_cache, false );
-
-            // Step 3 of Lock Lifecycle: Lock all shooting lines so imported scores cannot be edited online unless manually unlocked
-            $locked_lines = array();
-            if ( ! empty( $t_lines ) && is_array( $t_lines ) ) {
-                foreach ( array_keys( $t_lines ) as $l_idx ) {
-                    $locked_lines[ (string) $l_idx ] = 1;
+            } catch ( \Throwable $e ) {
+                if ( $tx_started ) {
+                    if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                        sywat_reg_store_rollback_transaction();
+                    } else {
+                        $wpdb->query( 'ROLLBACK' );
+                    }
                 }
+                throw $e;
             }
-            foreach ( array_keys( $used_line_indices ) as $u_idx ) {
-                $locked_lines[ (string) $u_idx ] = 1;
+        } finally {
+            if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                sywat_reg_store_release_lock( $t_slug );
             }
-            if ( empty( $locked_lines ) ) {
-                $locked_lines['0'] = 1;
-            }
-
-            delete_option( $locks_key );
-            add_option( $locks_key, $locked_lines, '', 'no' );
-
-            $wpdb->query( 'COMMIT' );
-        } catch ( \Throwable $e ) {
-            $wpdb->query( 'ROLLBACK' );
-            throw $e;
         }
 
+        // Post-commit wp_options & cache updates (strictly outside uncommitted InnoDB transaction & advisory lock)
+        if ( ! empty( $stale_option_keys ) ) {
+            foreach ( $stale_option_keys as $opt_name ) {
+                delete_option( $opt_name );
+                wp_cache_delete( $opt_name, 'options' );
+            }
+        }
+
+        if ( ! $use_innodb_store ) {
+            if ( ! empty( $records_to_persist ) ) {
+                foreach ( $records_to_persist as $prec ) {
+                    update_option( 'sywat_t_' . $t_slug . '_' . $prec['id'], $prec, false );
+                }
+            }
+            update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
+        }
+
+        update_option( 'sywat_scores_' . $t_slug, $scores, false );
+        update_option( 'sywat_shooter_genders_cache', $gender_cache, false );
+
+        // Lock all shooting lines post-commit so imported scores cannot be edited online unless manually unlocked
+        $locked_lines = array();
+        if ( ! empty( $t_lines ) && is_array( $t_lines ) ) {
+            foreach ( array_keys( $t_lines ) as $l_idx ) {
+                $locked_lines[ (string) $l_idx ] = 1;
+            }
+        }
+        foreach ( array_keys( $used_line_indices ) as $u_idx ) {
+            $locked_lines[ (string) $u_idx ] = 1;
+        }
+        if ( empty( $locked_lines ) ) {
+            $locked_lines['0'] = 1;
+        }
+
+        update_option( $locks_key, $locked_lines, false );
         delete_transient( 'sywat_history_profiles_cache' );
         wp_cache_delete( $locks_key, 'options' );
 

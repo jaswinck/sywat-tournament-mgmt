@@ -4,7 +4,7 @@
  * Description: Vanilla JS engine for live filtering, List/Calendar view switching, instant month navigation, event details modal with live SYWAT online registration links & upcoming opening date pills, per-line Cubs Only / 20 YD Only pills and stacked tap-to-call shop phone links, automatic initial positioning on the current weekend, and jump-to-weekend navigation.
  * Compliance: Zero jQuery, singleton IIFE encapsulation, zero style.* DOM mutations (uses .sywat-hidden / .active / .is-active class toggling only), zero theme-specific selectors.
  * Author: SYWAT Archery
- * Version: 1.4.0
+ * Version: 1.4.1
  */
 
 (function() {
@@ -193,14 +193,6 @@
                 });
             }
 
-            document.addEventListener('keydown', function( e ) {
-                if ( e.key === 'Escape' ) {
-                    const activeModal = document.getElementById('sywat_schedule_event_modal');
-                    if ( activeModal && activeModal.classList.contains('active') ) {
-                        self.closeEventModal();
-                    }
-                }
-            });
         },
 
         setViewMode: function( mode ) {

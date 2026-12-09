@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk AJAX Endpoints
  * Path: includes/checkin/checkin-ajax.php
- * Description: Registers authenticated admin-ajax.php JSON endpoints (wp_ajax_sywat_desk_checkin and wp_ajax_sywat_desk_undo_checkin) so Check-In and Undo Check-In actions execute without full-page reloads. Delegates validation, canonical name normalization, style/division rules, and atomic household balance clearance to shared processors in checkin-actions.php, and returns updated row payloads, household group updates, family group maps, and Line Capacity Tracker counts as pure JSON.
- * Compliance: Pure AJAX endpoint layer — zero HTML echo at include time, capability & nonce verified prior to any mutation, DRY reuse of checkin-actions.php and checkin-helpers.php, omitted closing PHP tag.
+ * Description: Registers authenticated admin-ajax.php JSON endpoints (wp_ajax_sywat_desk_checkin, wp_ajax_sywat_desk_undo_checkin, and wp_ajax_sywat_desk_sync_delta) so Check-In, Undo Check-In, and live multi-volunteer delta refreshes execute without full-page reloads. Eliminates redundant pre-save presentation rebuilds, surfaces version-based stale-write conflicts (HTTP 409), and returns UTC server_timestamp + row version tokens for real-time multi-staff synchronization.
+ * Compliance: Pure AJAX endpoint layer — zero HTML echo at include time, capability & nonce verified prior to any read or mutation, shop-scoped delta SQL delegation, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 7.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,6 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @param array              $data        Enriched Check-In Desk dataset (post sywat_desk_prepare_presentation_data()).
  * @param array<int, string> $updated_ids List of registration IDs modified during the action.
  * @return array{
+ *     server_timestamp: string,
  *     updated_rows: array<string, array>,
  *     line_stats: array<string, array>,
  *     existing_families_by_line: array<string, array<string, string>>
@@ -44,6 +45,8 @@ if ( ! function_exists( 'sywat_desk_build_ajax_sync_payload' ) ) {
 
             $updated_rows[ $r_id ] = array(
                 'id'                => $r_id,
+                'version'           => isset( $reg['version'] ) ? max( 1, intval( $reg['version'] ) ) : 1,
+                'updated_at'        => isset( $reg['updated_at'] ) ? (string) $reg['updated_at'] : '',
                 'display_name'      => isset( $reg['display_name'] ) ? (string) $reg['display_name'] : ( isset( $reg['name'] ) ? (string) $reg['name'] : '' ),
                 'search_tokens'     => isset( $reg['search_tokens'] ) ? (string) $reg['search_tokens'] : '',
                 'resolved_line_idx' => isset( $reg['resolved_line_idx'] ) ? (string) $reg['resolved_line_idx'] : '0',
@@ -142,6 +145,7 @@ if ( ! function_exists( 'sywat_desk_build_ajax_sync_payload' ) ) {
         unset( $st );
 
         return array(
+            'server_timestamp'          => gmdate( 'Y-m-d H:i:s' ),
             'updated_rows'              => $updated_rows,
             'line_stats'                => $line_stats,
             'existing_families_by_line' => isset( $data['existing_families_by_line'] ) && is_array( $data['existing_families_by_line'] )
@@ -153,6 +157,7 @@ if ( ! function_exists( 'sywat_desk_build_ajax_sync_payload' ) ) {
 
 /**
  * AJAX Handler: Complete Archer Check-In (wp_ajax_sywat_desk_checkin).
+ * Runs presentation enrichment once (post-save only) to halve CPU work per check-in.
  *
  * @return void Sends pure JSON response and terminates.
  */
@@ -181,18 +186,19 @@ if ( ! function_exists( 'sywat_ajax_desk_save_checkin' ) ) {
         }
 
         try {
-            $data = sywat_desk_get_data();
-            if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
-                sywat_desk_prepare_presentation_data( $data );
-            }
-
+            $data   = sywat_desk_get_data();
             $result = sywat_desk_process_checkin_submission( $data, $_POST );
+
             if ( empty( $result['success'] ) ) {
-                wp_send_json_error(
-                    array(
-                        'message' => ! empty( $result['message'] ) ? $result['message'] : 'Unable to complete check-in.',
-                    )
+                $is_stale = ( isset( $result['code'] ) && $result['code'] === 'stale_write' );
+                $err_data = array(
+                    'code'    => isset( $result['code'] ) ? (string) $result['code'] : 'checkin_failed',
+                    'message' => ! empty( $result['message'] ) ? $result['message'] : 'Unable to complete check-in.',
                 );
+                if ( isset( $result['current_version'] ) ) {
+                    $err_data['current_version'] = intval( $result['current_version'] );
+                }
+                wp_send_json_error( $err_data, $is_stale ? 409 : 400 );
             }
 
             if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
@@ -206,6 +212,7 @@ if ( ! function_exists( 'sywat_ajax_desk_save_checkin' ) ) {
                     'reg_id'                    => $result['reg_id'],
                     'archer_name'               => $result['archer_name'],
                     'message'                   => $result['message'],
+                    'server_timestamp'          => $sync_payload['server_timestamp'],
                     'updated_rows'              => $sync_payload['updated_rows'],
                     'line_stats'                => $sync_payload['line_stats'],
                     'existing_families_by_line' => $sync_payload['existing_families_by_line'],
@@ -223,6 +230,7 @@ add_action( 'wp_ajax_sywat_desk_checkin', 'sywat_ajax_desk_save_checkin' );
 
 /**
  * AJAX Handler: Undo Archer Check-In (wp_ajax_sywat_desk_undo_checkin).
+ * Runs presentation enrichment once (post-save only) to halve CPU work per undo.
  *
  * @return void Sends pure JSON response and terminates.
  */
@@ -251,18 +259,19 @@ if ( ! function_exists( 'sywat_ajax_desk_undo_checkin' ) ) {
         }
 
         try {
-            $data = sywat_desk_get_data();
-            if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
-                sywat_desk_prepare_presentation_data( $data );
-            }
-
+            $data   = sywat_desk_get_data();
             $result = sywat_desk_process_undo_checkin_submission( $data, $_POST );
+
             if ( empty( $result['success'] ) ) {
-                wp_send_json_error(
-                    array(
-                        'message' => ! empty( $result['message'] ) ? $result['message'] : 'Unable to revert check-in.',
-                    )
+                $is_stale = ( isset( $result['code'] ) && $result['code'] === 'stale_write' );
+                $err_data = array(
+                    'code'    => isset( $result['code'] ) ? (string) $result['code'] : 'undo_failed',
+                    'message' => ! empty( $result['message'] ) ? $result['message'] : 'Unable to revert check-in.',
                 );
+                if ( isset( $result['current_version'] ) ) {
+                    $err_data['current_version'] = intval( $result['current_version'] );
+                }
+                wp_send_json_error( $err_data, $is_stale ? 409 : 400 );
             }
 
             if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
@@ -276,6 +285,7 @@ if ( ! function_exists( 'sywat_ajax_desk_undo_checkin' ) ) {
                     'reg_id'                    => $result['reg_id'],
                     'archer_name'               => $result['archer_name'],
                     'message'                   => $result['message'],
+                    'server_timestamp'          => $sync_payload['server_timestamp'],
                     'updated_rows'              => $sync_payload['updated_rows'],
                     'line_stats'                => $sync_payload['line_stats'],
                     'existing_families_by_line' => $sync_payload['existing_families_by_line'],
@@ -290,3 +300,118 @@ if ( ! function_exists( 'sywat_ajax_desk_undo_checkin' ) ) {
     }
 }
 add_action( 'wp_ajax_sywat_desk_undo_checkin', 'sywat_ajax_desk_undo_checkin' );
+
+/**
+ * AJAX Handler: Lightweight Live Delta Sync (wp_ajax_sywat_desk_sync_delta).
+ * Queries only rows modified or soft-deleted since `since` (UTC) via the indexed
+ * {$wpdb->prefix}sywat_registrations delta index, filtered by shop_id when shop-scoped.
+ * Returns zero full-roster hydration when no changes occurred.
+ *
+ * @return void Sends pure JSON response and terminates.
+ */
+if ( ! function_exists( 'sywat_ajax_desk_sync_delta' ) ) {
+    function sywat_ajax_desk_sync_delta() {
+        if ( function_exists( 'sywat_can_access_desk' ) && ! sywat_can_access_desk() ) {
+            wp_send_json_error(
+                array( 'message' => 'Access denied. Management or staff access required.' ),
+                403
+            );
+        }
+
+        $nonce = isset( $_POST['sywat_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ) : '';
+        if ( $nonce === '' || ! wp_verify_nonce( $nonce, 'sywat_desk_action' ) ) {
+            wp_send_json_error(
+                array( 'message' => 'Security token expired. Please refresh the page and try again.' ),
+                403
+            );
+        }
+
+        if ( ! function_exists( 'sywat_reg_store_get_changes_since' ) ) {
+            wp_send_json_error(
+                array( 'message' => 'Live sync store is unavailable.' ),
+                500
+            );
+        }
+
+        $selected_tournament = isset( $_POST['tournament'] )
+            ? trim( sanitize_text_field( wp_unslash( $_POST['tournament'] ) ) )
+            : '';
+        $since_utc           = isset( $_POST['since'] )
+            ? trim( sanitize_text_field( wp_unslash( $_POST['since'] ) ) )
+            : '';
+
+        if ( $selected_tournament === '' ) {
+            wp_send_json_success(
+                array(
+                    'server_timestamp' => gmdate( 'Y-m-d H:i:s' ),
+                    'has_changes'      => false,
+                    'updated_rows'     => array(),
+                    'deleted_ids'      => array(),
+                    'line_stats'       => array(),
+                )
+            );
+        }
+
+        $can_view_all = function_exists( 'sywat_can_view_all_shops' ) && sywat_can_view_all_shops();
+        $shop_id      = ( ! $can_view_all && function_exists( 'sywat_get_current_user_shop_id' ) )
+            ? sanitize_key( (string) sywat_get_current_user_shop_id() )
+            : '';
+
+        try {
+            $delta           = sywat_reg_store_get_changes_since( $selected_tournament, $since_utc, $shop_id );
+            $updated_records = isset( $delta['updated_records'] ) && is_array( $delta['updated_records'] ) ? $delta['updated_records'] : array();
+            $deleted_ids     = isset( $delta['deleted_ids'] ) && is_array( $delta['deleted_ids'] ) ? $delta['deleted_ids'] : array();
+            $server_ts       = ! empty( $delta['server_timestamp'] ) ? (string) $delta['server_timestamp'] : gmdate( 'Y-m-d H:i:s' );
+
+            if ( empty( $updated_records ) && empty( $deleted_ids ) ) {
+                wp_send_json_success(
+                    array(
+                        'server_timestamp' => $server_ts,
+                        'has_changes'      => false,
+                        'updated_rows'     => array(),
+                        'deleted_ids'      => array(),
+                        'line_stats'       => array(),
+                    )
+                );
+            }
+
+            $changed_ids = array();
+            foreach ( $updated_records as $rec ) {
+                if ( is_array( $rec ) && ! empty( $rec['id'] ) ) {
+                    $changed_ids[] = (string) $rec['id'];
+                }
+            }
+
+            // Hydrate presentation rows only when changes actually exist
+            $data = function_exists( 'sywat_desk_get_data' ) ? sywat_desk_get_data() : array();
+            if ( ! empty( $data ) && function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
+                sywat_desk_prepare_presentation_data( $data );
+            }
+
+            $sync_payload = ! empty( $data )
+                ? sywat_desk_build_ajax_sync_payload( $data, $changed_ids )
+                : array(
+                    'updated_rows'              => array(),
+                    'line_stats'                => array(),
+                    'existing_families_by_line' => array(),
+                );
+
+            wp_send_json_success(
+                array(
+                    'server_timestamp'          => $server_ts,
+                    'has_changes'               => true,
+                    'updated_rows'              => $sync_payload['updated_rows'],
+                    'deleted_ids'               => $deleted_ids,
+                    'line_stats'                => $sync_payload['line_stats'],
+                    'existing_families_by_line' => $sync_payload['existing_families_by_line'],
+                )
+            );
+        } catch ( \Throwable $e ) {
+            wp_send_json_error(
+                array( 'message' => 'Unable to sync live desk updates.' ),
+                500
+            );
+        }
+    }
+}
+add_action( 'wp_ajax_sywat_desk_sync_delta', 'sywat_ajax_desk_sync_delta' );

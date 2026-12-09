@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Tournament Modals View Layer
  * Path: includes/tournaments/tournament-modals.php
- * Description: Renders the streamlined Add/Edit Tournament modal (with Season-filtered Pricing & Round Format selection, per-tournament Public Online Registration On/Off & lead-time overrides inherited from host shop defaults, External Online Registration Links, standardized 30-minute AM/PM shooting line dropdowns, shop-default line reset, and active-only shop event sequence counting), Bulk Schedule Import modals, tournament-scoped Roster/Invoice/Print modal container, and TFAA Sync Progress modal.
- * Compliance: Pure view layer — zero inline style attributes, zero embedded script blocks, omitted closing PHP tag.
+ * Description: Pure view layer rendering the streamlined Add/Edit Tournament modal (with Season-filtered Pricing & Round Format selection, per-tournament Public Online Registration On/Off & lead-time overrides inherited from host shop defaults, External Online Registration Links, standardized 30-minute AM/PM shooting line dropdowns, shop-default line reset, and active-only shop event sequence counting), Bulk Schedule Import & Dry-Run Preview modals (reading preview state exclusively via sywat_tournaments_get_pending_schedule_import() with CSRF nonce-protected cancel form), tournament-scoped Roster/Invoice/Print modal container, and TFAA Sync Progress modal.
+ * Compliance: Pure view layer — zero $wpdb queries, zero get_option()/update_option(), zero get_transient()/delete_transient(), zero $_POST state mutations, zero inline style attributes, zero embedded script blocks, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.19.0
+ * Version: 7.19.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -630,14 +630,10 @@ if ( ! function_exists( 'sywat_render_import_schedule_modal' ) ) {
         $seasons        = isset( $data['seasons'] ) ? $data['seasons'] : array();
         $current_season = isset( $_GET['filter_season'] ) ? sanitize_text_field( wp_unslash( $_GET['filter_season'] ) ) : ( function_exists( 'sywat_get_active_season' ) ? sywat_get_active_season()['slug'] : '' );
 
-        // Handle Cancel Request
-        if ( isset( $_POST['sywat_action'] ) && $_POST['sywat_action'] === 'cancel_schedule_import' ) {
-            delete_transient( 'sywat_pending_schedule_import_' . get_current_user_id() );
-        }
-
-        // Retrieve active dry-run preview transient
-        $transient_key = 'sywat_pending_schedule_import_' . get_current_user_id();
-        $processed     = get_transient( $transient_key );
+        // Retrieve active dry-run preview via data layer (cancel_schedule_import is handled in tournament-actions.php)
+        $processed = function_exists( 'sywat_tournaments_get_pending_schedule_import' )
+            ? sywat_tournaments_get_pending_schedule_import()
+            : false;
 
         // Automatically trigger preview overlay whenever transient exists
         $show_preview = ! empty( $processed ) && ( ! empty( $processed['valid_tournaments'] ) || ! empty( $processed['rejected_rows'] ) );
@@ -698,6 +694,7 @@ if ( ! function_exists( 'sywat_render_import_schedule_modal' ) ) {
                         <div class="sywat-subtitle">Target Season: <strong><?php echo esc_html( isset( $seasons[ $target_season ]['name'] ) ? $seasons[ $target_season ]['name'] : $target_season ); ?></strong></div>
                     </div>
                     <form method="post" action="?tab=manage" class="sywat-form-inline">
+                        <?php wp_nonce_field( 'sywat_cancel_schedule_nonce', 'sywat_cancel_schedule_nonce' ); ?>
                         <input type="hidden" name="sywat_action" value="cancel_schedule_import">
                         <button type="submit" class="sywat-modal-close" title="Close Preview" aria-label="Close Import Preview Modal">&times;</button>
                     </form>
@@ -773,15 +770,15 @@ if ( ! function_exists( 'sywat_render_delegated_modal_container' ) ) {
         $tournaments   = $data['tournaments'];
         $registrations = $data['registrations'];
 
-        $selected_tournament = isset( $_REQUEST['view_tournament'] ) ? sanitize_text_field( $_REQUEST['view_tournament'] ) : '';
-        $modal_action        = isset( $_REQUEST['modal_action'] ) ? sanitize_text_field( $_REQUEST['modal_action'] ) : 'manage';
+        $selected_tournament = isset( $_REQUEST['view_tournament'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['view_tournament'] ) ) : '';
+        $modal_action        = isset( $_REQUEST['modal_action'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['modal_action'] ) ) : 'manage';
         $open_modal          = ! empty( $selected_tournament ) && isset( $tournaments[ $selected_tournament ] );
 
-        $modal_edit_archer = isset( $_REQUEST['edit_archer'] ) ? sanitize_text_field( $_REQUEST['edit_archer'] ) : '';
+        $modal_edit_archer = isset( $_REQUEST['edit_archer'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['edit_archer'] ) ) : '';
 
         $available_lines  = $open_modal ? sywat_get_tournament_lines( $tournaments[ $selected_tournament ] ) : array();
-        $filter_line_idx  = isset( $_REQUEST['filter_line_idx'] ) ? sanitize_text_field( $_REQUEST['filter_line_idx'] ) : 'all';
-        $search_query     = isset( $_REQUEST['search_shooter'] ) ? trim( sanitize_text_field( $_REQUEST['search_shooter'] ) ) : '';
+        $filter_line_idx  = isset( $_REQUEST['filter_line_idx'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['filter_line_idx'] ) ) : 'all';
+        $search_query     = isset( $_REQUEST['search_shooter'] ) ? trim( sanitize_text_field( wp_unslash( $_REQUEST['search_shooter'] ) ) ) : '';
         $is_specific_line = ( $filter_line_idx !== 'all' && $filter_line_idx !== '' && $filter_line_idx !== null );
 
         $modal_registrations = array();

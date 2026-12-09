@@ -1,9 +1,9 @@
 /**
  * SYWAT Archery - Registration Intake & Client Logic Engine
  * Path: assets/js/sywat-registration.js
- * Description: Manages multi-archer phone intake rows with per-archer multi-line checkbox matrices (zero pre-checked defaults, single-entry multi-line registration), simplified 3-tier Category / Rate selection (Cub, Youth, Adult), round/pricing profile fee synchronization, live First-Time/Lapsed Shooter promo detection, dynamic Household Family Cap calculation (line or tournament scope), pre-submit line-selection validation, instant dirty-guarded Clear Form reset, unified Member Directory + 18-Month TFAA age-division & shooter autocomplete on both Caller / Primary Archer Name (#sywat_group_name) and every Archer Full Name row (.sywat-archer-name-input) with given-name alias & stem matching, and the dedicated Bulk Spreadsheet Import modal (#sywat_import_modal).
+ * Description: Manages multi-archer phone intake rows with per-archer multi-line checkbox matrices (zero pre-checked defaults, single-entry multi-line registration), simplified 3-tier Category / Rate selection (Cub, Youth, Adult), round/pricing profile fee synchronization, live First-Time/Lapsed Shooter promo detection, dynamic Household Family Cap calculation (line or tournament scope), pre-submit blank-row pruning & line-selection validation, instant dirty-guarded Clear Form reset, unified Member Directory + 18-Month TFAA age-division & shooter autocomplete on both Caller / Primary Archer Name (#sywat_group_name) and every Archer Full Name row (.sywat-archer-name-input) with given-name alias & stem matching, and the dedicated Bulk Spreadsheet Import modal (#sywat_import_modal).
  * Compliance: Vanilla JS only (zero jQuery), namespaced window.SYWAT.registration controller (zero bare globals), single delegated data-sywat-action listeners (input, focusin, change, click, submit), zero document-level keydown listeners, zero element.style.* mutations, class-based visibility (.active / .sywat-hidden / .sywat-field-relative).
- * Version: 7.5.4
+ * Version: 7.5.6
  */
 
 (function() {
@@ -278,6 +278,50 @@
     }
 
     /**
+     * Return true when an archer intake row has no name, no category selected, and no lines checked.
+     */
+    function isArcherRowCompletelyBlank(row) {
+        if (!row) return true;
+        const nameInput = row.querySelector('.sywat-archer-name-input');
+        const tierSelect = row.querySelector('.sywat-rate-tier-select');
+        const checkedBoxes = row.querySelectorAll('.sywat-archer-line-cb:checked');
+
+        const hasName = Boolean(nameInput && nameInput.value.trim() !== '');
+        const hasTier = Boolean(tierSelect && tierSelect.value !== '');
+        const hasLine = checkedBoxes.length > 0;
+
+        return !hasName && !hasTier && !hasLine;
+    }
+
+    /**
+     * Keep HTML5 required attributes active on populated or partially filled rows (and on the first
+     * row when all rows are blank), while dropping required on completely blank extra rows so
+     * accidental "Add Another Archer" clicks never block form submission.
+     */
+    function syncBlankRowRequiredState() {
+        const rows = Array.from(document.querySelectorAll('.sywat-archer-input-row'));
+        if (rows.length === 0) return;
+
+        const hasAnyPopulatedRow = rows.some(function(row) {
+            return !isArcherRowCompletelyBlank(row);
+        });
+
+        rows.forEach(function(row, idx) {
+            const nameInput = row.querySelector('.sywat-archer-name-input');
+            const tierSelect = row.querySelector('.sywat-rate-tier-select');
+            const isBlank = isArcherRowCompletelyBlank(row);
+            const shouldRequire = !isBlank || (!hasAnyPopulatedRow && idx === 0);
+
+            if (nameInput) {
+                nameInput.required = shouldRequire;
+            }
+            if (tierSelect) {
+                tierSelect.required = shouldRequire;
+            }
+        });
+    }
+
+    /**
      * Resolve individual entry fee for a specific round profile + simplified tier ('cub' | 'youth' | 'adult').
      */
     function getFeeForRow(profileSlug, tierVal) {
@@ -373,6 +417,7 @@
             firstArcherInput.value = callerInput.value;
             recalculateGroupTotal();
         }
+        syncBlankRowRequiredState();
         handleTfaaAutocomplete(callerInput);
         checkAndFillPhone(callerInput.value);
     }
@@ -387,6 +432,7 @@
                 delete archerInput.dataset.manuallyEdited;
             }
         }
+        syncBlankRowRequiredState();
         handleTfaaAutocomplete(archerInput);
         recalculateGroupTotal();
         checkAndFillPhone(archerInput.value);
@@ -395,6 +441,7 @@
     function handleRateTierChange(tierSelect) {
         if (!tierSelect) return;
         tierSelect.dataset.userChosen = 'true';
+        syncBlankRowRequiredState();
         recalculateGroupTotal();
     }
 
@@ -519,6 +566,7 @@
                             }
                         }
                     }
+                    syncBlankRowRequiredState();
                     checkAndFillPhone(m.name);
                     recalculateGroupTotal();
                     return;
@@ -536,6 +584,7 @@
                         matchTfaaRateTier(m.division, tierSelect);
                     }
                 }
+                syncBlankRowRequiredState();
                 checkAndFillPhone(m.name);
                 recalculateGroupTotal();
             });
@@ -610,12 +659,12 @@
         tr.className = 'sywat-archer-input-row';
         tr.innerHTML =
             '<td data-label="Archer Full Name *">' +
-                '<input type="text" name="archers[' + rowIndex + '][name]" class="sywat-archer-name-input" placeholder="Archer Full Name *" autocomplete="off" required data-sywat-action="archer-name-input">' +
+                '<input type="text" name="archers[' + rowIndex + '][name]" class="sywat-archer-name-input" placeholder="Archer Full Name *" autocomplete="off" data-sywat-action="archer-name-input">' +
                 hiddenProfileHtml +
             '</td>' +
             roundCellHtml +
             '<td data-label="Category / Rate *">' +
-                '<select name="archers[' + rowIndex + '][rate_tier]" class="sywat-rate-tier-select" required data-sywat-action="rate-tier-change">' +
+                '<select name="archers[' + rowIndex + '][rate_tier]" class="sywat-rate-tier-select" data-sywat-action="rate-tier-change">' +
                     tierOptionsHtml +
                 '</select>' +
             '</td>' +
@@ -625,6 +674,7 @@
             '</td>';
 
         container.appendChild(tr);
+        syncBlankRowRequiredState();
         recalculateGroupTotal();
     }
 
@@ -639,6 +689,7 @@
         if (row) {
             row.remove();
         }
+        syncBlankRowRequiredState();
         recalculateGroupTotal();
     }
 
@@ -722,6 +773,7 @@
             });
         }
 
+        syncBlankRowRequiredState();
         recalculateGroupTotal();
 
         if (callerInput && typeof callerInput.focus === 'function') {
@@ -866,8 +918,8 @@
     }
 
     /**
-     * Client-side pre-submit validation ensuring every named archer row has at least one
-     * shooting line checked before submitting the intake form.
+     * Client-side pre-submit validation: prunes completely blank extra archer rows and ensures
+     * every named archer row has at least one shooting line checked before submitting.
      */
     function validatePhoneIntakeForm(form, submitEvent) {
         if (!form) return;
@@ -875,6 +927,20 @@
         const existingClientNotice = document.getElementById('sywat_client_line_validation_notice');
         if (existingClientNotice) {
             existingClientNotice.remove();
+        }
+
+        const allRows = Array.from(form.querySelectorAll('.sywat-archer-input-row'));
+        const populatedRows = allRows.filter(function(row) {
+            return !isArcherRowCompletelyBlank(row);
+        });
+
+        if (populatedRows.length > 0 && allRows.length > populatedRows.length) {
+            allRows.forEach(function(row) {
+                if (isArcherRowCompletelyBlank(row)) {
+                    row.remove();
+                }
+            });
+            recalculateGroupTotal();
         }
 
         const rows           = form.querySelectorAll('.sywat-archer-input-row');
@@ -919,7 +985,7 @@
 
     function initAutoDismissAlerts() {
         setTimeout(function() {
-            const alerts = document.querySelectorAll('#sywat-notice.sywat-alert-success');
+            const alerts = document.querySelectorAll('.sywat-alert.sywat-alert-success');
             alerts.forEach(function(alert) {
                 if (
                     alert.closest('.sywat-modal-backdrop') ||
@@ -1002,6 +1068,7 @@
             return;
         }
         if (action === 'archer-line-toggle') {
+            syncBlankRowRequiredState();
             recalculateGroupTotal();
         }
     });
@@ -1081,6 +1148,7 @@
         existingRows.forEach(function(row) {
             updateRowRateTierOptionLabels(row);
         });
+        syncBlankRowRequiredState();
         recalculateGroupTotal();
         initAutoDismissAlerts();
 

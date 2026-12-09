@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - Modals, Dialogs, Intake Forms & TFAA Dropdowns
    Path: assets/css/sywat-modals.css
-   Version: 6.9.2
+   Version: 6.9.4
    ========================================================================== */
 
 /* 1. Modal Container & Backdrop Engine
@@ -426,6 +426,18 @@ a.sywat-waitlist-pill:hover {
     display: flex;
     justify-content: flex-end;
     align-items: center;
+    gap: 10px;
+}
+
+.sywat-card .sywat-modal-form-actions {
+    margin-top: 20px;
+    margin-bottom: 0;
+    padding-top: 16px;
+    border-top: 1px solid var(--sywat-border-light);
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
 }
 
@@ -1000,8 +1012,9 @@ a.sywat-waitlist-pill:hover {
         margin: 8mm 10mm !important;
     }
 
-    /* Reset HTML, body and WP wrappers to 0 margin/padding */
-    html, body, #wpwrap, #wpcontent, #wpbody, #wpbody-content, .wrap {
+    /* Reset HTML and body to 0 margin/padding ONLY when a SYWAT modal is open */
+    html.sywat-modal-open,
+    body.sywat-modal-open {
         margin: 0 !important;
         padding: 0 !important;
         background: #ffffff !important;
@@ -1024,12 +1037,18 @@ a.sywat-waitlist-pill:hover {
         overflow: visible !important;
     }
 
-    /* Hide WP Admin chrome, non-print elements, AND inactive modals */
-    #wpadminbar, #adminmenumain, #adminmenuback, #wpfooter, #masthead, header, footer, 
-    .site-header, .site-footer, .entry-header, h1.entry-title, .sywat-auth-bar, 
-    .sywat-nav-tabs, .sywat-card, .sywat-shop-card, .sywat-public-card, 
-    .sywat-filter-bar, .sywat-filter-toolbar, .sywat-modal-header, 
-    .sywat-modal-footer, .sywat-modal-close, .no-print,
+    /* Hide SYWAT non-print chrome, modal controls, and inactive modals */
+    .sywat-auth-bar,
+    .sywat-nav-tabs,
+    .sywat-card,
+    .sywat-shop-card,
+    .sywat-public-card,
+    .sywat-filter-bar,
+    .sywat-filter-toolbar,
+    .sywat-modal-header,
+    .sywat-modal-footer,
+    .sywat-modal-close,
+    .sywat-modal-backdrop.active .no-print,
     .sywat-modal-backdrop:not(.active) {
         display: none !important;
     }
@@ -1077,7 +1096,7 @@ a.sywat-waitlist-pill:hover {
     }
 
     /* Keep print area & invoice in normal document flow */
-    #sywat_print_area, .invoice-box {
+    #sywat_print_area, .sywat-modal-backdrop.active .invoice-box {
         position: relative !important;
         top: auto !important;
         left: auto !important;

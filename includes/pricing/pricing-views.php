@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Pricing Profiles, Round Formats & Promoter Admin View Renderer
  * Path: includes/pricing/pricing-views.php
- * Description: Renders the [sywat_pricing] administration interface for managing round pricing profiles (Indoor, Field, Field 50, Known 3D, 900, and custom formats), per-division rate overrides, household family cap rules, and configurable first-time/lapsed shooter promotional rules.
+ * Description: Renders the [sywat_pricing] administration interface for managing round pricing profiles (Indoor, Field, Field 50, Known 3D, 900, and custom formats), per-division rate overrides, household family cap rules, and configurable first-time/lapsed shooter promotional rules. Gated by the dedicated sywat_can_manage_pricing() Roles Manager capability.
  * Compliance: Pure view layer — zero direct SQL queries, zero inline style attributes, zero inline event handlers, zero embedded script blocks, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.3
+ * Version: 1.1.4
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,8 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 if ( ! function_exists( 'render_sywat_pricing_portal' ) ) {
     function render_sywat_pricing_portal() {
-        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
-            return '<div class="sywat-alert sywat-alert-danger">Access denied. TFAA Leadership privileges are required to manage pricing formats.</div>';
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_manage_pricing' ) || ! sywat_can_manage_pricing() ) {
+            return '<div class="sywat-alert sywat-alert-danger">Access denied. Pricing &amp; Round Formats management access is required.</div>';
         }
 
         if ( ! defined( 'DONOTCACHEPAGE' ) ) {

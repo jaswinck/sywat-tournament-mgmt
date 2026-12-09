@@ -2,15 +2,22 @@
 /**
  * Sub-Module: Shop & Club Action Processing & CRUD Logic
  * Path: includes/shops/shops-actions.php
- * Description: Processes Shop & Club CRUD actions, public online registration defaults (On/Off + 15-day lead time), CSV/XLSX dry-run imports, and staff linking with scoped Shop Manager self-service permissions. Normalizes and chronologically sorts shop shooting line templates on save.
- * Compliance: Zero HTML output at include time, pure POST action handlers, omitted closing PHP tag.
+ * Description: Processes Shop & Club CRUD actions, public online registration defaults (On/Off + 15-day lead time), CSV/XLSX dry-run imports, and staff linking with scoped Shop Manager self-service permissions. Normalizes and chronologically sorts shop shooting line templates on save, refreshes static and object caches via sywat_save_shops_list() and wp_cache_delete() so edits reflect immediately on first save, and enforces autoload = false on statewide shops option writes.
+ * Compliance: Pure action layer — zero HTML output at file-include time, fresh cache read/write via sywat_save_shops_list(), explicit autoload = false on option writes, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 5.4.0
+ * Version: 5.4.2
  */
 
-if ( ! defined( 'ABSPATH' ) ) exit;
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
 
 if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
+    /**
+     * Process nonce-verified POST mutations for shops, clubs, contacts, line templates, imports, and staff links.
+     *
+     * @return string Standardized HTML notice markup or empty string when no valid POST action was processed.
+     */
     function sywat_handle_shop_actions() {
         if ( ! isset( $_POST['sywat_shop_action'] ) || ! isset( $_POST['sywat_nonce'] ) ) {
             return '';
@@ -22,32 +29,48 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
         $can_manage_seasons = function_exists( 'sywat_can_manage_seasons' ) ? sywat_can_manage_seasons() : current_user_can( 'administrator' );
         $can_manage_shops   = function_exists( 'sywat_can_manage_shops' ) ? sywat_can_manage_shops() : $can_manage_seasons;
         $user_id            = get_current_user_id();
-        $assigned_shop_id   = $user_id > 0 ? trim( (string) get_user_meta( $user_id, 'sywat_shop_id', true ) ) : '';
+
+        $shops            = function_exists( 'sywat_get_shops' ) ? sywat_get_shops( true ) : get_option( 'sywat_shops_list', array() );
+        $shops            = is_array( $shops ) ? $shops : array();
+        $assigned_shop_id = '';
+        if ( $user_id > 0 ) {
+            $assigned_shop_id = function_exists( 'sywat_get_user_shop_id' )
+                ? trim( (string) sywat_get_user_shop_id( $user_id, $shops ) )
+                : trim( (string) get_user_meta( $user_id, 'sywat_shop_id', true ) );
+        }
 
         $action = sanitize_text_field( wp_unslash( $_POST['sywat_shop_action'] ) );
-        $shops  = sywat_get_shops();
 
-        // Helper: Sort shops array alphabetically by location name
-        $sort_shops = function( &$shops_arr ) {
-            if ( is_array( $shops_arr ) && ! empty( $shops_arr ) ) {
-                uasort( $shops_arr, function( $a, $b ) {
-                    $name_a = isset( $a['name'] ) ? $a['name'] : '';
-                    $name_b = isset( $b['name'] ) ? $b['name'] : '';
-                    return strcasecmp( $name_a, $name_b );
-                });
+        $persist_shops = function( &$shops_arr ) {
+            if ( ! is_array( $shops_arr ) ) {
+                return;
             }
+            if ( function_exists( 'sywat_save_shops_list' ) ) {
+                sywat_save_shops_list( $shops_arr );
+            } else {
+                if ( count( $shops_arr ) > 1 ) {
+                    uasort( $shops_arr, function( $a, $b ) {
+                        $name_a = isset( $a['name'] ) ? (string) $a['name'] : '';
+                        $name_b = isset( $b['name'] ) ? (string) $b['name'] : '';
+                        return strcasecmp( $name_a, $name_b );
+                    } );
+                }
+                update_option( 'sywat_shops_list', $shops_arr, false );
+            }
+            wp_cache_delete( 'sywat_shops_list', 'options' );
+            wp_cache_delete( 'alloptions', 'options' );
         };
 
         // UPDATE EXISTING SHOP / CLUB (Global Admins/Board OR Assigned Shop Manager for own location)
         if ( $action === 'update_shop' ) {
-            $shop_id = isset( $_POST['shop_id'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_id'] ) ) : '';
+            $shop_id         = isset( $_POST['shop_id'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_id'] ) ) : '';
             $can_edit_target = $can_manage_seasons || ( $can_manage_shops && $assigned_shop_id !== '' && $assigned_shop_id === $shop_id );
 
             if ( ! $can_edit_target ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to edit this location.</div>';
             }
 
-            if ( isset( $shops[$shop_id] ) ) {
+            if ( isset( $shops[ $shop_id ] ) ) {
                 $facilities = isset( $_POST['facilities'] ) && is_array( $_POST['facilities'] )
                     ? array_map( 'sanitize_text_field', wp_unslash( $_POST['facilities'] ) )
                     : array();
@@ -59,21 +82,21 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                     ? max( 0, min( 365, intval( wp_unslash( $_POST['public_reg_days_before'] ) ) ) )
                     : 15;
 
-                $shops[$shop_id]['name']                   = isset( $_POST['shop_name'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_name'] ) ) : $shops[$shop_id]['name'];
-                $shops[$shop_id]['location_type']          = isset( $_POST['location_type'] ) ? sanitize_text_field( wp_unslash( $_POST['location_type'] ) ) : 'pro_shop';
-                $shops[$shop_id]['district']               = isset( $_POST['shop_district'] ) ? sywat_normalize_district( wp_unslash( $_POST['shop_district'] ) ) : '';
-                $shops[$shop_id]['facilities']             = $facilities;
-                $shops[$shop_id]['public_reg_default']     = $public_reg_default;
-                $shops[$shop_id]['public_reg_days_before'] = $public_reg_days;
-                $shops[$shop_id]['contact']                = isset( $_POST['shop_contact'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_contact'] ) ) : '';
-                $shops[$shop_id]['contact_title']          = isset( $_POST['shop_contact_title'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_contact_title'] ) ) : '';
-                $shops[$shop_id]['email']                  = isset( $_POST['shop_email'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_email'] ) ) : '';
-                $shops[$shop_id]['phone']                  = isset( $_POST['shop_phone'] ) ? sywat_format_phone_number( wp_unslash( $_POST['shop_phone'] ) ) : '';
-                $shops[$shop_id]['address_1']              = isset( $_POST['shop_address_1'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_address_1'] ) ) : '';
-                $shops[$shop_id]['address_2']              = isset( $_POST['shop_address_2'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_address_2'] ) ) : '';
-                $shops[$shop_id]['city']                   = isset( $_POST['shop_city'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_city'] ) ) : '';
-                $shops[$shop_id]['state']                  = isset( $_POST['shop_state'] ) ? sywat_normalize_state_code( wp_unslash( $_POST['shop_state'] ) ) : 'TX - Texas';
-                $shops[$shop_id]['zip']                    = isset( $_POST['shop_zip'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_zip'] ) ) : '';
+                $shops[ $shop_id ]['name']                   = isset( $_POST['shop_name'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_name'] ) ) : $shops[ $shop_id ]['name'];
+                $shops[ $shop_id ]['location_type']          = isset( $_POST['location_type'] ) ? sanitize_text_field( wp_unslash( $_POST['location_type'] ) ) : 'pro_shop';
+                $shops[ $shop_id ]['district']               = isset( $_POST['shop_district'] ) ? sywat_normalize_district( wp_unslash( $_POST['shop_district'] ) ) : '';
+                $shops[ $shop_id ]['facilities']             = $facilities;
+                $shops[ $shop_id ]['public_reg_default']     = $public_reg_default;
+                $shops[ $shop_id ]['public_reg_days_before'] = $public_reg_days;
+                $shops[ $shop_id ]['contact']                = isset( $_POST['shop_contact'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_contact'] ) ) : '';
+                $shops[ $shop_id ]['contact_title']          = isset( $_POST['shop_contact_title'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_contact_title'] ) ) : '';
+                $shops[ $shop_id ]['email']                  = isset( $_POST['shop_email'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_email'] ) ) : '';
+                $shops[ $shop_id ]['phone']                  = isset( $_POST['shop_phone'] ) ? sywat_format_phone_number( wp_unslash( $_POST['shop_phone'] ) ) : '';
+                $shops[ $shop_id ]['address_1']              = isset( $_POST['shop_address_1'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_address_1'] ) ) : '';
+                $shops[ $shop_id ]['address_2']              = isset( $_POST['shop_address_2'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_address_2'] ) ) : '';
+                $shops[ $shop_id ]['city']                   = isset( $_POST['shop_city'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_city'] ) ) : '';
+                $shops[ $shop_id ]['state']                  = isset( $_POST['shop_state'] ) ? sywat_normalize_state_code( wp_unslash( $_POST['shop_state'] ) ) : 'TX - Texas';
+                $shops[ $shop_id ]['zip']                    = isset( $_POST['shop_zip'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_zip'] ) ) : '';
 
                 // Process Additional Contacts Repeater
                 $add_contacts = array();
@@ -88,17 +111,17 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                         if ( ! empty( $clean_name ) ) {
                             $add_contacts[] = array(
                                 'name'  => $clean_name,
-                                'title' => isset( $raw_c_titles[$idx] ) ? sanitize_text_field( $raw_c_titles[$idx] ) : '',
-                                'email' => isset( $raw_c_emails[$idx] ) ? sanitize_text_field( $raw_c_emails[$idx] ) : '',
-                                'phone' => isset( $raw_c_phones[$idx] ) ? sywat_format_phone_number( $raw_c_phones[$idx] ) : '',
+                                'title' => isset( $raw_c_titles[ $idx ] ) ? sanitize_text_field( $raw_c_titles[ $idx ] ) : '',
+                                'email' => isset( $raw_c_emails[ $idx ] ) ? sanitize_text_field( $raw_c_emails[ $idx ] ) : '',
+                                'phone' => isset( $raw_c_phones[ $idx ] ) ? sywat_format_phone_number( $raw_c_phones[ $idx ] ) : '',
                             );
                         }
                     }
                 }
-                $shops[$shop_id]['additional_contacts'] = $add_contacts;
+                $shops[ $shop_id ]['additional_contacts'] = $add_contacts;
 
                 // Process SYWAT Indoor Lines (Canonical Time Token Normalization + Deduplication + Chronological Sort)
-                if ( ! empty( $_POST['indoor_line_days'] ) && is_array( $_POST['indoor_line_days'] ) ) {
+                if ( isset( $_POST['indoor_line_days'] ) && is_array( $_POST['indoor_line_days'] ) ) {
                     $raw_in_days  = wp_unslash( $_POST['indoor_line_days'] );
                     $raw_in_times = isset( $_POST['indoor_line_times'] ) && is_array( $_POST['indoor_line_times'] ) ? wp_unslash( $_POST['indoor_line_times'] ) : array();
                     $raw_cap_20   = isset( $_POST['cap_20yd'] ) && is_array( $_POST['cap_20yd'] ) ? wp_unslash( $_POST['cap_20yd'] ) : array();
@@ -108,18 +131,20 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                     $seen_in_lines = array();
                     foreach ( $raw_in_days as $index => $day ) {
                         $clean_day  = trim( sanitize_text_field( $day ) );
-                        $clean_time = isset( $raw_in_times[$index] ) ? trim( sanitize_text_field( $raw_in_times[$index] ) ) : '';
-                        if ( ! empty( $clean_day ) && ! empty( $clean_time ) ) {
+                        $clean_time = isset( $raw_in_times[ $index ] ) ? trim( sanitize_text_field( $raw_in_times[ $index ] ) ) : '';
+                        if ( $clean_day !== '' && $clean_time !== '' ) {
                             $formatted_time = function_exists( 'sywat_format_line_time_token' ) ? sywat_format_line_time_token( $clean_time ) : $clean_time;
                             $combo_key      = strtolower( $clean_day . '_' . $formatted_time );
                             if ( ! isset( $seen_in_lines[ $combo_key ] ) ) {
                                 $seen_in_lines[ $combo_key ] = true;
+                                $cap_20_val                  = ( isset( $raw_cap_20[ $index ] ) && $raw_cap_20[ $index ] !== '' ) ? max( 0, intval( $raw_cap_20[ $index ] ) ) : 20;
+                                $cap_cub_val                 = ( isset( $raw_cap_cub[ $index ] ) && $raw_cap_cub[ $index ] !== '' ) ? max( 0, intval( $raw_cap_cub[ $index ] ) ) : 5;
                                 $indoor_lines[]              = array(
                                     'day'      => $clean_day,
                                     'time'     => $formatted_time,
                                     'name'     => trim( $clean_day . ' ' . $formatted_time ),
-                                    'cap_20yd' => isset( $raw_cap_20[$index] ) ? intval( $raw_cap_20[$index] ) : 20,
-                                    'cap_cub'  => isset( $raw_cap_cub[$index] ) ? intval( $raw_cap_cub[$index] ) : 5,
+                                    'cap_20yd' => $cap_20_val,
+                                    'cap_cub'  => $cap_cub_val,
                                 );
                             }
                         }
@@ -128,12 +153,12 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                         if ( count( $indoor_lines ) > 1 && function_exists( 'sywat_compare_tournament_lines' ) ) {
                             usort( $indoor_lines, 'sywat_compare_tournament_lines' );
                         }
-                        $shops[$shop_id]['default_lines'] = $indoor_lines;
+                        $shops[ $shop_id ]['default_lines'] = $indoor_lines;
                     }
                 }
 
                 // Process SYWAT Outdoor Lines (Canonical Time Token Normalization + Deduplication + Chronological Sort)
-                if ( ! empty( $_POST['outdoor_line_days'] ) && is_array( $_POST['outdoor_line_days'] ) ) {
+                if ( isset( $_POST['outdoor_line_days'] ) && is_array( $_POST['outdoor_line_days'] ) ) {
                     $raw_out_days  = wp_unslash( $_POST['outdoor_line_days'] );
                     $raw_out_times = isset( $_POST['outdoor_line_times'] ) && is_array( $_POST['outdoor_line_times'] ) ? wp_unslash( $_POST['outdoor_line_times'] ) : array();
 
@@ -141,8 +166,8 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                     $seen_out_lines = array();
                     foreach ( $raw_out_days as $index => $day ) {
                         $clean_day  = trim( sanitize_text_field( $day ) );
-                        $clean_time = isset( $raw_out_times[$index] ) ? trim( sanitize_text_field( $raw_out_times[$index] ) ) : '';
-                        if ( ! empty( $clean_day ) && ! empty( $clean_time ) ) {
+                        $clean_time = isset( $raw_out_times[ $index ] ) ? trim( sanitize_text_field( $raw_out_times[ $index ] ) ) : '';
+                        if ( $clean_day !== '' && $clean_time !== '' ) {
                             $formatted_time = function_exists( 'sywat_format_line_time_token' ) ? sywat_format_line_time_token( $clean_time ) : $clean_time;
                             $combo_key      = strtolower( $clean_day . '_' . $formatted_time );
                             if ( ! isset( $seen_out_lines[ $combo_key ] ) ) {
@@ -155,15 +180,16 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                             }
                         }
                     }
-                    if ( count( $outdoor_lines ) > 1 && function_exists( 'sywat_compare_tournament_lines' ) ) {
-                        usort( $outdoor_lines, 'sywat_compare_tournament_lines' );
+                    if ( ! empty( $outdoor_lines ) ) {
+                        if ( count( $outdoor_lines ) > 1 && function_exists( 'sywat_compare_tournament_lines' ) ) {
+                            usort( $outdoor_lines, 'sywat_compare_tournament_lines' );
+                        }
+                        $shops[ $shop_id ]['outdoor_lines'] = $outdoor_lines;
                     }
-                    $shops[$shop_id]['outdoor_lines'] = $outdoor_lines;
                 }
 
-                $sort_shops( $shops );
-                update_option( 'sywat_shops_list', $shops );
-                return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully updated details for <strong>' . esc_html( $shops[$shop_id]['name'] ) . '</strong>.</div>';
+                $persist_shops( $shops );
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully updated details for <strong>' . esc_html( $shops[ $shop_id ]['name'] ) . '</strong>.</div>';
             }
         }
 
@@ -178,7 +204,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Location Name is required.</div>';
             }
             $shop_slug = 'shop_' . sanitize_title( $shop_name );
-            if ( isset( $shops[$shop_slug] ) ) {
+            if ( isset( $shops[ $shop_slug ] ) ) {
                 $shop_slug .= '_' . substr( md5( time() ), 0, 4 );
             }
 
@@ -203,7 +229,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 $facilities = array( 'indoor_range' );
             }
 
-            $shops[$shop_slug] = array(
+            $shops[ $shop_slug ] = array(
                 'id'                     => $shop_slug,
                 'name'                   => $shop_name,
                 'location_type'          => $loc_type,
@@ -226,8 +252,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 'created_at'             => current_time( 'mysql' ),
             );
 
-            $sort_shops( $shops );
-            update_option( 'sywat_shops_list', $shops );
+            $persist_shops( $shops );
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Successfully created location <strong>' . esc_html( $shop_name ) . '</strong>.</div>';
         }
 
@@ -266,19 +291,19 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                     $file_content = substr( $file_content, 3 );
                 }
 
-                $lines = array_filter( explode( "\n", str_replace( "\r", "", $file_content ) ) );
+                $lines = array_filter( explode( "\n", str_replace( "\r", '', $file_content ) ) );
                 if ( ! empty( $lines ) ) {
                     $first_line = reset( $lines );
-                    $tab_cnt   = substr_count( $first_line, "\t" );
-                    $comma_cnt = substr_count( $first_line, "," );
-                    $semi_cnt  = substr_count( $first_line, ";" );
+                    $tab_cnt    = substr_count( $first_line, "\t" );
+                    $comma_cnt  = substr_count( $first_line, ',' );
+                    $semi_cnt   = substr_count( $first_line, ';' );
 
                     if ( $tab_cnt >= $comma_cnt && $tab_cnt >= $semi_cnt && $tab_cnt > 0 ) {
                         $delim = "\t";
                     } elseif ( $semi_cnt > $comma_cnt && $semi_cnt > 0 ) {
-                        $delim = ";";
+                        $delim = ';';
                     } else {
-                        $delim = ",";
+                        $delim = ',';
                     }
 
                     if ( ( $handle = fopen( $file_tmp, 'r' ) ) !== false ) {
@@ -302,22 +327,28 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             foreach ( $raw_headers as $idx => $h_val ) {
                 $clean_h = strtolower( preg_replace( '/[^a-z0-9]/', '', (string) $h_val ) );
                 if ( ! empty( $clean_h ) ) {
-                    $headers[$clean_h] = $idx;
+                    $headers[ $clean_h ] = $idx;
                 }
             }
 
             $get_cell = function( $row, $patterns, $fallback_col = null ) use ( $headers ) {
-                if ( ! is_array( $patterns ) ) $patterns = array( $patterns );
+                if ( ! is_array( $patterns ) ) {
+                    $patterns = array( $patterns );
+                }
                 foreach ( $patterns as $p ) {
                     $clean_p = strtolower( preg_replace( '/[^a-z0-9]/', '', $p ) );
-                    if ( isset( $headers[$clean_p] ) && isset( $row[$headers[$clean_p]] ) ) {
-                        $val = trim( (string) $row[$headers[$clean_p]] );
-                        if ( $val !== '' ) return $val;
+                    if ( isset( $headers[ $clean_p ] ) && isset( $row[ $headers[ $clean_p ] ] ) ) {
+                        $val = trim( (string) $row[ $headers[ $clean_p ] ] );
+                        if ( $val !== '' ) {
+                            return $val;
+                        }
                     }
                 }
-                if ( $fallback_col !== null && isset( $row[$fallback_col] ) ) {
-                    $val = trim( (string) $row[$fallback_col] );
-                    if ( $val !== '' ) return $val;
+                if ( $fallback_col !== null && isset( $row[ $fallback_col ] ) ) {
+                    $val = trim( (string) $row[ $fallback_col ] );
+                    if ( $val !== '' ) {
+                        return $val;
+                    }
                 }
                 return '';
             };
@@ -329,19 +360,19 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
 
             foreach ( $rows as $row ) {
                 $shop_name = $get_cell( $row, array( 'Shop/Club', 'Shop Name', 'Location Name', 'Shop', 'Club' ), 0 );
-                if ( empty( $shop_name ) || in_array( strtolower($shop_name), array( 'shop/club', 'shop name', 'location name', 'shop', 'club' ), true ) ) {
+                if ( empty( $shop_name ) || in_array( strtolower( $shop_name ), array( 'shop/club', 'shop name', 'location name', 'shop', 'club' ), true ) ) {
                     continue;
                 }
 
                 $raw_type = $get_cell( $row, array( 'Type', 'Location Type' ), 1 );
                 $raw_dist = $get_cell( $row, array( 'District', 'TFAA District' ), 2 );
-                $district = function_exists('sywat_normalize_district') ? sywat_normalize_district( $raw_dist ) : sanitize_text_field( $raw_dist );
+                $district = function_exists( 'sywat_normalize_district' ) ? sywat_normalize_district( $raw_dist ) : sanitize_text_field( $raw_dist );
 
                 $addr1 = $get_cell( $row, array( 'Address Line 1', 'Address 1', 'Address' ), 3 );
                 $addr2 = $get_cell( $row, array( 'Address Line 2', 'Address 2', 'Suite' ), 4 );
                 $city  = $get_cell( $row, array( 'City' ), 5 );
                 $state = $get_cell( $row, array( 'State' ), 6 );
-                $state = function_exists('sywat_normalize_state_code') ? sywat_normalize_state_code( $state ) : 'TX - Texas';
+                $state = function_exists( 'sywat_normalize_state_code' ) ? sywat_normalize_state_code( $state ) : 'TX - Texas';
                 $zip   = $get_cell( $row, array( 'Zip', 'Zip Code', 'Postal Code' ), 7 );
                 if ( ! empty( $zip ) ) {
                     $zip = preg_replace( '/\.0$/', '', (string) $zip );
@@ -371,7 +402,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 }
 
                 // Auto-detect Location Type
-                if ( strtolower($raw_type) === 'club' || strpos( strtolower($shop_name), '4h' ) !== false || strpos( strtolower($shop_name), 'club' ) !== false ) {
+                if ( strtolower( $raw_type ) === 'club' || strpos( strtolower( $shop_name ), '4h' ) !== false || strpos( strtolower( $shop_name ), 'club' ) !== false ) {
                     $loc_type = 'club';
                 } else {
                     $loc_type = 'pro_shop';
@@ -383,7 +414,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 $shop_slug = 'shop_' . sanitize_title( $shop_name );
 
                 // Determine Status
-                if ( isset( $shops[$shop_slug] ) ) {
+                if ( isset( $shops[ $shop_slug ] ) ) {
                     if ( $mode === 'skip_existing' ) {
                         $status       = 'skip';
                         $status_label = 'Skipped (Exists)';
@@ -427,7 +458,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             // Alphabetical sort preview items by name
             usort( $preview_items, function( $a, $b ) {
                 return strcasecmp( $a['name'], $b['name'] );
-            });
+            } );
 
             // Store Preview Transient (valid for 15 minutes)
             $transient_payload = array(
@@ -444,7 +475,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
 
             set_transient( 'sywat_shop_import_preview_' . $user_id, $transient_payload, 900 );
 
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-info">📥 File <strong>' . esc_html($file_name) . '</strong> parsed successfully. Please review the <strong>' . count($preview_items) . ' location(s)</strong> below and click <strong>Confirm Import</strong> to save changes.</div>';
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-info">📥 File <strong>' . esc_html( $file_name ) . '</strong> parsed successfully. Please review the <strong>' . count( $preview_items ) . ' location(s)</strong> below and click <strong>Confirm Import</strong> to save changes.</div>';
         }
 
         // STEP 2: COMMIT PREVIEW TO DATABASE
@@ -480,37 +511,57 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
 
                 $shop_slug = $item['slug'];
 
-                if ( isset( $shops[$shop_slug] ) ) {
+                if ( isset( $shops[ $shop_slug ] ) ) {
                     // Update existing location (Safe Merge)
-                    $shops[$shop_slug]['name']          = $item['name'];
-                    $shops[$shop_slug]['location_type'] = $item['location_type'];
-                    if ( ! empty( $item['district'] ) )      $shops[$shop_slug]['district']      = $item['district'];
-                    if ( ! empty( $item['contact'] ) )       $shops[$shop_slug]['contact']       = $item['contact'];
-                    if ( ! empty( $item['contact_title'] ) ) $shops[$shop_slug]['contact_title'] = $item['contact_title'];
-                    if ( ! empty( $item['email'] ) )         $shops[$shop_slug]['email']         = $item['email'];
-                    if ( ! empty( $item['phone'] ) )         $shops[$shop_slug]['phone']         = $item['phone'];
-                    if ( ! empty( $item['address_1'] ) )     $shops[$shop_slug]['address_1']     = $item['address_1'];
-                    if ( ! empty( $item['address_2'] ) )     $shops[$shop_slug]['address_2']     = $item['address_2'];
-                    if ( ! empty( $item['city'] ) )          $shops[$shop_slug]['city']          = $item['city'];
-                    if ( ! empty( $item['state'] ) )         $shops[$shop_slug]['state']         = $item['state'];
-                    if ( ! empty( $item['zip'] ) )           $shops[$shop_slug]['zip']           = $item['zip'];
+                    $shops[ $shop_slug ]['name']          = $item['name'];
+                    $shops[ $shop_slug ]['location_type'] = $item['location_type'];
+                    if ( ! empty( $item['district'] ) ) {
+                        $shops[ $shop_slug ]['district'] = $item['district'];
+                    }
+                    if ( ! empty( $item['contact'] ) ) {
+                        $shops[ $shop_slug ]['contact'] = $item['contact'];
+                    }
+                    if ( ! empty( $item['contact_title'] ) ) {
+                        $shops[ $shop_slug ]['contact_title'] = $item['contact_title'];
+                    }
+                    if ( ! empty( $item['email'] ) ) {
+                        $shops[ $shop_slug ]['email'] = $item['email'];
+                    }
+                    if ( ! empty( $item['phone'] ) ) {
+                        $shops[ $shop_slug ]['phone'] = $item['phone'];
+                    }
+                    if ( ! empty( $item['address_1'] ) ) {
+                        $shops[ $shop_slug ]['address_1'] = $item['address_1'];
+                    }
+                    if ( ! empty( $item['address_2'] ) ) {
+                        $shops[ $shop_slug ]['address_2'] = $item['address_2'];
+                    }
+                    if ( ! empty( $item['city'] ) ) {
+                        $shops[ $shop_slug ]['city'] = $item['city'];
+                    }
+                    if ( ! empty( $item['state'] ) ) {
+                        $shops[ $shop_slug ]['state'] = $item['state'];
+                    }
+                    if ( ! empty( $item['zip'] ) ) {
+                        $shops[ $shop_slug ]['zip'] = $item['zip'];
+                    }
 
                     if ( ! empty( $item['additional_contacts'] ) ) {
-                        $shops[$shop_slug]['additional_contacts'] = $item['additional_contacts'];
+                        $shops[ $shop_slug ]['additional_contacts'] = $item['additional_contacts'];
                     }
 
                     // Strip auto-assigned 'pro_shop' facility tag from all imported locations, ensure 'indoor_range' is set
-                    $existing_fac = isset( $shops[$shop_slug]['facilities'] ) && is_array( $shops[$shop_slug]['facilities'] ) ? $shops[$shop_slug]['facilities'] : array();
+                    $existing_fac = isset( $shops[ $shop_slug ]['facilities'] ) && is_array( $shops[ $shop_slug ]['facilities'] ) ? $shops[ $shop_slug ]['facilities'] : array();
                     $existing_fac = array_diff( $existing_fac, array( 'pro_shop' ) );
                     if ( ! in_array( 'indoor_range', $existing_fac, true ) ) {
                         $existing_fac[] = 'indoor_range';
                     }
-                    $shops[$shop_slug]['facilities'] = array_values( $existing_fac );
+                    $shops[ $shop_slug ]['facilities'] = array_values( $existing_fac );
 
                     $updated_count++;
                 } else {
                     // Create new location (Only Indoor Target Range by default)
-                    $shops[$shop_slug] = array(
+                    $shops[ $shop_slug ] = array(
                         'id'                     => $shop_slug,
                         'name'                   => $item['name'],
                         'location_type'          => $item['location_type'],
@@ -536,15 +587,14 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
                 }
             }
 
-            $sort_shops( $shops );
-            update_option( 'sywat_shops_list', $shops );
+            $persist_shops( $shops );
             delete_transient( 'sywat_shop_import_preview_' . $user_id );
 
             $msg = "Import complete! Successfully created {$created_count} new location(s), updated {$updated_count} location(s)";
             if ( $skipped_count > 0 ) {
                 $msg .= ", skipped {$skipped_count} existing location(s)";
             }
-            $msg .= ".";
+            $msg .= '.';
 
             return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">' . esc_html( $msg ) . '</div>';
         }
@@ -557,12 +607,11 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
 
         if ( $action === 'delete_shop' ) {
             $shop_id = isset( $_POST['shop_id'] ) ? sanitize_text_field( wp_unslash( $_POST['shop_id'] ) ) : '';
-            if ( isset( $shops[$shop_id] ) ) {
-                $deleted_name = $shops[$shop_id]['name'];
-                unset( $shops[$shop_id] );
-                
-                $sort_shops( $shops );
-                update_option( 'sywat_shops_list', $shops );
+            if ( isset( $shops[ $shop_id ] ) ) {
+                $deleted_name = $shops[ $shop_id ]['name'];
+                unset( $shops[ $shop_id ] );
+
+                $persist_shops( $shops );
 
                 $assigned_users = get_users( array( 'meta_key' => 'sywat_shop_id', 'meta_value' => $shop_id ) );
                 foreach ( $assigned_users as $u ) {
@@ -576,11 +625,11 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
         if ( $action === 'assign_staff_to_shop' ) {
             $target_user_id = isset( $_POST['staff_user_id'] ) ? intval( wp_unslash( $_POST['staff_user_id'] ) ) : 0;
             $target_shop_id = isset( $_POST['target_shop_id'] ) ? sanitize_text_field( wp_unslash( $_POST['target_shop_id'] ) ) : '';
-            if ( $target_user_id > 0 && isset( $shops[$target_shop_id] ) ) {
+            if ( $target_user_id > 0 && isset( $shops[ $target_shop_id ] ) ) {
                 update_user_meta( $target_user_id, 'sywat_shop_id', $target_shop_id );
-                $u = get_userdata( $target_user_id );
+                $u      = get_userdata( $target_user_id );
                 $u_name = ( $u && isset( $u->display_name ) ) ? $u->display_name : 'User';
-                return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Assigned <strong>' . esc_html( $u_name ) . '</strong> to <strong>' . esc_html( $shops[$target_shop_id]['name'] ) . '</strong>.</div>';
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Assigned <strong>' . esc_html( $u_name ) . '</strong> to <strong>' . esc_html( $shops[ $target_shop_id ]['name'] ) . '</strong>.</div>';
             }
         }
 
@@ -588,7 +637,7 @@ if ( ! function_exists( 'sywat_handle_shop_actions' ) ) {
             $target_user_id = isset( $_POST['staff_user_id'] ) ? intval( wp_unslash( $_POST['staff_user_id'] ) ) : 0;
             if ( $target_user_id > 0 ) {
                 delete_user_meta( $target_user_id, 'sywat_shop_id' );
-                $u = get_userdata( $target_user_id );
+                $u      = get_userdata( $target_user_id );
                 $u_name = ( $u && isset( $u->display_name ) ) ? $u->display_name : 'User';
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Unlinked <strong>' . esc_html( $u_name ) . '</strong> from location assignment.</div>';
             }

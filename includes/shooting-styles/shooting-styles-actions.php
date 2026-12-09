@@ -2,9 +2,10 @@
 /**
  * Sub-Module: Shooting Styles & Divisions POST Action Handlers
  * Path: includes/shooting-styles/shooting-styles-actions.php
- * Description: Processes nonce-verified POST mutations for adding, editing, reordering, retiring, deleting, and resetting NFAA shooting styles and age divisions in WordPress options.
+ * Description: Processes nonce-verified POST mutations for adding, editing, reordering, retiring, deleting, and resetting NFAA shooting styles and age divisions in WordPress options, gated by the Roles Manager manage_shooting_styles capability (sywat_can_manage_shooting_styles()).
+ * Compliance: Pure action layer — zero HTML output at file-include time, zero direct $wpdb/option/meta calls (all persistence delegated to shooting-styles-data.php), Roles Manager capability synchronization, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.0
+ * Version: 1.1.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -22,8 +23,12 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
             return '';
         }
 
-        if ( ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. TFAA Leadership privileges are required to modify shooting styles or divisions.</div>';
+        $can_manage_styles = function_exists( 'sywat_can_manage_shooting_styles' )
+            ? sywat_can_manage_shooting_styles()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
+
+        if ( ! is_user_logged_in() || ! $can_manage_styles ) {
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. Permission to manage shooting styles and divisions is required.</div>';
         }
 
         $nonce = isset( $_POST['sywat_styles_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_styles_nonce'] ) ) : '';
@@ -83,7 +88,7 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
 
             $forced_division = '';
             if ( $rule_mode === 'force' ) {
-                $raw_forced = isset( $_POST['style_forced_division'] ) ? sanitize_text_field( wp_unslash( $_POST['style_forced_division'] ) ) : '';
+                $raw_forced      = isset( $_POST['style_forced_division'] ) ? sanitize_text_field( wp_unslash( $_POST['style_forced_division'] ) ) : '';
                 $forced_division = function_exists( 'sywat_shooting_styles_normalize_division' )
                     ? sywat_shooting_styles_normalize_division( $raw_forced )
                     : trim( $raw_forced );
@@ -105,7 +110,7 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
             if ( $orig_slug !== '' && isset( $styles[ $orig_slug ] ) ) {
                 $target_slug = $orig_slug;
             } else {
-                $base_slug   = sanitize_title( $label );
+                $base_slug = sanitize_title( $label );
                 if ( $base_slug === '' ) {
                     $base_slug = sanitize_title( $code );
                 }
@@ -147,7 +152,7 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Shooting style not found.</div>';
             }
 
-            $new_status = ( $styles[ $slug ]['status'] === 'retired' ) ? 'active' : 'retired';
+            $new_status                = ( $styles[ $slug ]['status'] === 'retired' ) ? 'active' : 'retired';
             $styles[ $slug ]['status'] = $new_status;
 
             if ( function_exists( 'sywat_save_shooting_styles' ) ) {
@@ -244,7 +249,7 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
             if ( $orig_slug !== '' && isset( $divisions[ $orig_slug ] ) ) {
                 $target_slug = $orig_slug;
             } else {
-                $base_slug   = sanitize_title( $label );
+                $base_slug = sanitize_title( $label );
                 if ( $base_slug === '' ) {
                     $base_slug = 'division';
                 }
@@ -284,7 +289,7 @@ if ( ! function_exists( 'sywat_shooting_styles_handle_post_actions' ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Division not found.</div>';
             }
 
-            $new_status = ( $divisions[ $slug ]['status'] === 'retired' ) ? 'active' : 'retired';
+            $new_status                    = ( $divisions[ $slug ]['status'] === 'retired' ) ? 'active' : 'retired';
             $divisions[ $slug ]['status'] = $new_status;
 
             if ( function_exists( 'sywat_save_divisions' ) ) {

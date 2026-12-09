@@ -2,10 +2,10 @@
 /**
  * Module: Waitlist Queue Management & Family Cap Reconciliation Engine
  * Path: includes/waitlist/class-sywat-waitlist.php
- * Description: Central controller loader binding waitlist data access, per-line $75.00 Family Cap helpers, manual promote/move/remove action handlers, dedicated Waitlist Management Modal rendering, and conditional client script enqueuing.
- * Compliance: Zero HTML echo at include time, optimizer-safe filemtime() asset versioning, omitted closing PHP tag.
+ * Description: Central controller loader binding waitlist data access, per-line $75.00 Family Cap helpers, manual promote/move/remove action handlers, dedicated Waitlist Management Modal rendering, closed-line context injection, and conditional client script enqueuing.
+ * Compliance: Zero HTML echo at include time, optimizer-safe filemtime() asset versioning, controller-only script enqueueing, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 2.0.0
+ * Version: 2.0.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -20,7 +20,7 @@ require_once __DIR__ . '/waitlist-views.php';
 
 /**
  * Enqueue the namespaced Waitlist client script with cache-busting filemtime() versioning.
- * Can be invoked automatically via wp_enqueue_scripts or directly by view renderers.
+ * Invoked automatically via wp_enqueue_scripts or by the Waitlist modal controller dispatcher.
  *
  * @return void
  */
@@ -41,7 +41,7 @@ if ( ! function_exists( 'sywat_enqueue_waitlist_scripts' ) ) {
 
         $version = file_exists( $js_file )
             ? (string) filemtime( $js_file )
-            : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '2.0.0' );
+            : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '2.0.1' );
 
         wp_enqueue_script( 'sywat-waitlist-js', $js_url, array(), $version, true );
     }
@@ -120,7 +120,7 @@ if ( ! function_exists( 'sywat_waitlist_dispatch_post_action' ) ) {
  * @param string $default_tournament Fallback active tournament name.
  * @param string $post_action_url    Optional form action target URL.
  * @param string $context            Host screen context ('register', 'manage', 'roster', 'checkin').
- * @param array  $extra_context      Optional extra context values ('return_to', 'search_query', 'close_url').
+ * @param array  $extra_context      Optional extra context values ('return_to', 'search_query', 'close_url', 'closed_lines').
  * @return void
  */
 if ( ! function_exists( 'sywat_maybe_render_waitlist_modal' ) ) {
@@ -152,6 +152,16 @@ if ( ! function_exists( 'sywat_maybe_render_waitlist_modal' ) ) {
         $available_lines = function_exists( 'sywat_waitlist_extract_lines' )
             ? sywat_waitlist_extract_lines( $tournaments, $target_tournament )
             : array();
+
+        if ( ! is_array( $extra_context ) ) {
+            $extra_context = array();
+        }
+        if ( ! isset( $extra_context['closed_lines'] ) && function_exists( 'sywat_waitlist_get_closed_lines' ) ) {
+            $extra_context['closed_lines'] = sywat_waitlist_get_closed_lines( $target_tournament );
+        }
+
+        // Enqueue Waitlist client script in the controller before rendering the modal view
+        sywat_enqueue_waitlist_scripts();
 
         sywat_render_waitlist_modal(
             $target_tournament,

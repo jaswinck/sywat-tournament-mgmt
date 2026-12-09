@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Actions Handler
  * Path: includes/checkin/checkin-actions.php
- * Description: Handles Check-In Desk synchronous POST actions and exposes shared, transaction-safe check-in / undo-check-in processors (sywat_desk_process_checkin_submission and sywat_desk_process_undo_checkin_submission) for both traditional POST fallback and the admin-ajax.php JSON endpoint. Preserves explicit manual Balance Due ($) overrides in save_edit without being overwritten by household cap recalculation while propagating $0.00 balance clearances across linked household/booking members. Includes dedicated Waitlist Modal delegation (promote, multi-select move, remove) with live tourn_registrations sync, line closure/reopening (preserving waitlisted records), walk-in registration with round/pricing profile selection, indexed First-Time/Lapsed Shooter promoter evaluation, server-side canonical name enforcement (Member DB + 18-month TFAA history) while preserving intentional capitalization edits (e.g., "McBride"), First+Last same-line duplicate lockout, database-driven style/division rule enforcement and dynamic Household Family Cap evaluation (line or tournament scope), household-wide check-in and edit balance verification/clearance inside atomic MySQL transactions, and archer edits/deletions with Family Cap reconciliation.
- * Compliance: Pure action layer — zero HTML echo at include time, zero style tags, indexed non-historical registration lookups, atomic MySQL transaction batching, DRY shared POST/AJAX processors, omitted closing PHP tag.
+ * Description: Handles Check-In Desk synchronous POST actions and exposes shared, transaction-safe check-in / undo-check-in processors (sywat_desk_process_checkin_submission and sywat_desk_process_undo_checkin_submission) for both traditional POST fallback and the admin-ajax.php JSON endpoint. Routes save_edit and delete_archer lookups through sywat_reg_store_get_record() first (with legacy wp_options and in-memory fallbacks), wraps save_edit + linked household balance clearance / Family Cap reconciliation inside an atomic per-tournament locked InnoDB transaction with optimistic concurrency (expected_version), preserves explicit manual Balance Due ($) overrides without being overwritten by household cap recalculation while propagating $0.00 balance clearances across linked household/booking members, and delegates Waitlist Modal actions, line closure/reopening, and walk-in registrations cleanly.
+ * Compliance: Pure action layer — zero HTML echo at include time, zero script/style tags, zero cross-shop global option writes, zero full-blob re-serialization, set-based batch persistence, post-commit side-effects, optimistic locking (expected_version), DRY shared POST/AJAX processors, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.4.1
+ * Version: 7.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -248,7 +248,8 @@ if ( ! function_exists( 'sywat_desk_resolve_style_and_division_for_action' ) ) {
  */
 if ( ! function_exists( 'sywat_desk_clear_linked_group_balances' ) ) {
     function sywat_desk_clear_linked_group_balances( $source_reg, &$registrations, $selected_tournament, $active_t_slug, $lines, $use_tourn_wide_cap ) {
-        $cleared_ids = array();
+        $cleared_ids     = array();
+        $records_to_save = array();
         if ( ! is_array( $source_reg ) || ! is_array( $registrations ) ) {
             return $cleared_ids;
         }
@@ -287,17 +288,21 @@ if ( ! function_exists( 'sywat_desk_clear_linked_group_balances' ) ) {
 
             if ( $is_book_match || $is_fam_match ) {
                 $r['balance_due'] = 0;
-                if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                    sywat_waitlist_persist_record( $r, $registrations );
-                } else {
-                    update_option( 'sywat_t_' . $active_t_slug . '_' . $r['id'], $r, false );
-                }
                 if ( ! empty( $r['id'] ) ) {
-                    $cleared_ids[] = (string) $r['id'];
+                    $cleared_ids[]     = (string) $r['id'];
+                    $records_to_save[] = $r;
                 }
             }
         }
         unset( $r );
+
+        if ( ! empty( $records_to_save ) ) {
+            if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                sywat_waitlist_persist_records_batch( $selected_tournament, $records_to_save, $registrations );
+            } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                sywat_reg_store_upsert_batch( $selected_tournament, $records_to_save );
+            }
+        }
 
         return $cleared_ids;
     }
@@ -361,7 +366,12 @@ if ( ! function_exists( 'sywat_desk_process_checkin_submission' ) ) {
         }
 
         $opt_key = 'sywat_t_' . $active_t_slug . '_' . $target_id;
-        $reg     = get_option( $opt_key );
+        $reg     = function_exists( 'sywat_reg_store_get_record' )
+            ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+            : get_option( $opt_key );
+        if ( ! is_array( $reg ) ) {
+            $reg = get_option( $opt_key );
+        }
         if ( ! is_array( $reg ) ) {
             return array(
                 'success'     => false,
@@ -550,14 +560,74 @@ if ( ! function_exists( 'sywat_desk_process_checkin_submission' ) ) {
             }
         }
 
-        $updated_ids = array( $target_id );
+        $updated_ids      = array( $target_id );
+        $expected_version = ( isset( $src['expected_version'] ) && $src['expected_version'] !== '' )
+            ? intval( $src['expected_version'] )
+            : null;
+        $lock_acquired    = function_exists( 'sywat_reg_store_acquire_lock' )
+            ? sywat_reg_store_acquire_lock( $active_t_slug, 5 )
+            : false;
 
-        $wpdb->query( 'START TRANSACTION' );
+        if ( function_exists( 'sywat_reg_store_acquire_lock' ) && ! $lock_acquired ) {
+            return array(
+                'success'     => false,
+                'code'        => 'lock_timeout',
+                'reg_id'      => $target_id,
+                'updated_ids' => array(),
+                'archer_name' => '',
+                'message'     => 'Another staff member is saving right now — please try again in a moment.',
+                'notice_html' => '<div class="sywat-alert sywat-alert-danger"><strong>Check-In Busy:</strong> Another staff member is saving right now — please try again in a moment.</div>',
+            );
+        }
+
+        if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+            sywat_reg_store_begin_transaction();
+        } else {
+            $wpdb->query( 'START TRANSACTION' );
+        }
+
         try {
-            if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+            if ( function_exists( 'sywat_reg_store_upsert_record' ) ) {
+                $upsert_args = array();
+                if ( null !== $expected_version && $expected_version > 0 ) {
+                    $upsert_args['expected_version'] = $expected_version;
+                }
+                $save_res = sywat_reg_store_upsert_record( $reg, $upsert_args );
+                if ( empty( $save_res['success'] ) ) {
+                    if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                        sywat_reg_store_rollback_transaction();
+                    } else {
+                        $wpdb->query( 'ROLLBACK' );
+                    }
+                    $err_code = isset( $save_res['code'] ) ? (string) $save_res['code'] : 'save_failed';
+                    $err_msg  = ! empty( $save_res['message'] ) ? (string) $save_res['message'] : 'Unable to save check-in.';
+                    $fail_out = array(
+                        'success'     => false,
+                        'code'        => $err_code,
+                        'reg_id'      => $target_id,
+                        'updated_ids' => array(),
+                        'archer_name' => '',
+                        'message'     => $err_msg,
+                        'notice_html' => '<div class="sywat-alert sywat-alert-danger"><strong>Check-In Blocked:</strong> ' . esc_html( $err_msg ) . '</div>',
+                    );
+                    if ( isset( $save_res['current_version'] ) ) {
+                        $fail_out['current_version'] = intval( $save_res['current_version'] );
+                    }
+                    return $fail_out;
+                }
+                if ( ! empty( $save_res['record'] ) && is_array( $save_res['record'] ) ) {
+                    $reg = $save_res['record'];
+                }
+                foreach ( $registrations as &$r ) {
+                    if ( isset( $r['id'] ) && (string) $r['id'] === $target_id ) {
+                        $r = $reg;
+                        break;
+                    }
+                }
+                unset( $r );
+            } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
                 sywat_waitlist_persist_record( $reg, $registrations );
             } else {
-                update_option( $opt_key, $reg, false );
                 foreach ( $registrations as &$r ) {
                     if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
                         $r = $reg;
@@ -581,10 +651,26 @@ if ( ! function_exists( 'sywat_desk_process_checkin_submission' ) ) {
                 }
             }
 
-            $wpdb->query( 'COMMIT' );
+            if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                sywat_reg_store_commit_transaction();
+            } else {
+                $wpdb->query( 'COMMIT' );
+            }
         } catch ( \Throwable $e ) {
-            $wpdb->query( 'ROLLBACK' );
+            if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                sywat_reg_store_rollback_transaction();
+            } else {
+                $wpdb->query( 'ROLLBACK' );
+            }
             throw $e;
+        } finally {
+            if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                sywat_reg_store_release_lock( $active_t_slug );
+            }
+        }
+
+        if ( ! function_exists( 'sywat_reg_store_upsert_record' ) && ! function_exists( 'sywat_waitlist_persist_record' ) ) {
+            update_option( $opt_key, $reg, false );
         }
 
         sywat_desk_sync_tourn_registrations( $data );
@@ -636,8 +722,14 @@ if ( ! function_exists( 'sywat_desk_process_undo_checkin_submission' ) ) {
             );
         }
 
-        $opt_key = 'sywat_t_' . $active_t_slug . '_' . $target_id;
-        $reg     = get_option( $opt_key );
+        $selected_tournament = isset( $data['selected_tournament'] ) ? (string) $data['selected_tournament'] : $active_t_slug;
+        $opt_key             = 'sywat_t_' . $active_t_slug . '_' . $target_id;
+        $reg                 = function_exists( 'sywat_reg_store_get_record' )
+            ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+            : get_option( $opt_key );
+        if ( ! is_array( $reg ) ) {
+            $reg = get_option( $opt_key );
+        }
         if ( ! is_array( $reg ) ) {
             return array(
                 'success'     => false,
@@ -650,8 +742,44 @@ if ( ! function_exists( 'sywat_desk_process_undo_checkin_submission' ) ) {
         }
 
         $reg['checked_in'] = 0;
+        $expected_version  = ( isset( $src['expected_version'] ) && $src['expected_version'] !== '' )
+            ? intval( $src['expected_version'] )
+            : null;
 
-        if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+        if ( function_exists( 'sywat_reg_store_upsert_record' ) ) {
+            $upsert_args = array();
+            if ( null !== $expected_version && $expected_version > 0 ) {
+                $upsert_args['expected_version'] = $expected_version;
+            }
+            $save_res = sywat_reg_store_upsert_record( $reg, $upsert_args );
+            if ( empty( $save_res['success'] ) ) {
+                $err_code = isset( $save_res['code'] ) ? (string) $save_res['code'] : 'undo_failed';
+                $err_msg  = ! empty( $save_res['message'] ) ? (string) $save_res['message'] : 'Unable to revert check-in.';
+                $fail_out = array(
+                    'success'     => false,
+                    'code'        => $err_code,
+                    'reg_id'      => $target_id,
+                    'updated_ids' => array(),
+                    'archer_name' => '',
+                    'message'     => $err_msg,
+                    'notice_html' => '<div class="sywat-alert sywat-alert-danger"><strong>Undo Blocked:</strong> ' . esc_html( $err_msg ) . '</div>',
+                );
+                if ( isset( $save_res['current_version'] ) ) {
+                    $fail_out['current_version'] = intval( $save_res['current_version'] );
+                }
+                return $fail_out;
+            }
+            if ( ! empty( $save_res['record'] ) && is_array( $save_res['record'] ) ) {
+                $reg = $save_res['record'];
+            }
+            foreach ( $registrations as &$r ) {
+                if ( isset( $r['id'] ) && (string) $r['id'] === $target_id ) {
+                    $r = $reg;
+                    break;
+                }
+            }
+            unset( $r );
+        } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
             sywat_waitlist_persist_record( $reg, $registrations );
         } else {
             update_option( $opt_key, $reg, false );
@@ -690,6 +818,8 @@ if ( ! function_exists( 'sywat_desk_process_undo_checkin_submission' ) ) {
  */
 if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
     function sywat_desk_handle_actions( &$data ) {
+        global $wpdb;
+
         if ( $_SERVER['REQUEST_METHOD'] !== 'POST' ) {
             return '';
         }
@@ -713,7 +843,6 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
         $registrations       = &$data['registrations'];
         $lines               = $data['lines'];
         $tournaments_map     = ! empty( $data['tournaments_full'] ) ? $data['tournaments_full'] : ( isset( $data['tournaments'] ) ? $data['tournaments'] : array() );
-        $script_optout_attrs = defined( 'SYWAT_SCRIPT_OPTOUT_ATTRS' ) ? SYWAT_SCRIPT_OPTOUT_ATTRS : '';
 
         // Resolve offered Pricing & Round Profiles for this tournament
         $t_profiles       = isset( $data['pricing_profiles'] ) && is_array( $data['pricing_profiles'] )
@@ -802,11 +931,10 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
             $live_closed = array_values( array_unique( $live_closed ) );
 
             update_option( $closed_lines_key, $live_closed, false );
-            update_option( 'sywat_current_tournament', $selected_tournament, false );
 
             $data['closed_lines'] = $live_closed;
 
-            $update_count = 0;
+            $noshow_batch = array();
             foreach ( $registrations as &$r ) {
                 $r_resolved_lidx = function_exists( 'sywat_desk_resolve_line_idx' ) ? sywat_desk_resolve_line_idx( $r, $lines ) : ( isset( $r['line_index'] ) ? (string) $r['line_index'] : '0' );
                 if ( isset( $r['tournament'] ) && $r['tournament'] === $selected_tournament && (string) $r_resolved_lidx === $target_idx ) {
@@ -815,19 +943,22 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                         continue;
                     }
                     if ( empty( $r['checked_in'] ) ) {
-                        $r['division'] = 'No Show';
-                        $r['gender']   = 'No Show';
-                        $r['style']    = 'No Show';
-                        if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                            sywat_waitlist_persist_record( $r, $registrations );
-                        } else {
-                            update_option( 'sywat_t_' . $active_t_slug . '_' . $r['id'], $r, false );
-                        }
-                        $update_count++;
+                        $r['division']  = 'No Show';
+                        $r['gender']    = 'No Show';
+                        $r['style']     = 'No Show';
+                        $noshow_batch[] = $r;
                     }
                 }
             }
             unset( $r );
+            $update_count = count( $noshow_batch );
+            if ( $update_count > 0 ) {
+                if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                    sywat_waitlist_persist_records_batch( $selected_tournament, $noshow_batch, $registrations );
+                } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                    sywat_reg_store_upsert_batch( $selected_tournament, $noshow_batch );
+                }
+            }
             sywat_desk_sync_tourn_registrations( $data );
             return '<div class="sywat-alert sywat-alert-success"><strong>Line closed successfully.</strong> ' . $update_count . ' absent archer(s) marked as No Show.</div>';
         }
@@ -851,7 +982,6 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
             }
 
             update_option( $closed_lines_key, $new_closed, false );
-            update_option( 'sywat_current_tournament', $selected_tournament, false );
 
             $data['closed_lines'] = $new_closed;
 
@@ -890,9 +1020,7 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
 
             $existing_dup_name = sywat_desk_find_same_line_duplicate( $registrations, $selected_tournament, $lines, $line_idx, $name_val );
             if ( $existing_dup_name !== '' ) {
-                $alert_text = '⚠️ WALK-IN BLOCKED:\n\n' . esc_js( $name_val ) . ' is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $name_val ) !== 0 ? ' (as "' . esc_js( $existing_dup_name ) . '")' : '' ) . '.\n(Signing up for a different line is allowed).';
-                return '<div class="sywat-alert sywat-alert-danger">⚠️ Walk-In Blocked! <strong>' . esc_html( $name_val ) . '</strong> is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $name_val ) !== 0 ? ' (as <strong>' . esc_html( $existing_dup_name ) . '</strong>)' : '' ) . '. (Signing up for a different line is allowed).</div>' .
-                       '<script ' . $script_optout_attrs . '>document.addEventListener("DOMContentLoaded", function() { alert("' . $alert_text . '"); });</script>';
+                return '<div class="sywat-alert sywat-alert-danger">Walk-In Blocked: <strong>' . esc_html( $name_val ) . '</strong> is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $name_val ) !== 0 ? ' (as <strong>' . esc_html( $existing_dup_name ) . '</strong>)' : '' ) . '. (Signing up for a different line is allowed).</div>';
             }
 
             // Enforce database-driven style & age division rules (including force-division overrides)
@@ -1034,18 +1162,11 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
             } else {
                 update_option( 'sywat_t_' . $active_t_slug . '_' . $new_id, $new_reg, false );
                 $registrations[] = $new_reg;
-
-                $t_slug      = sanitize_title( $selected_tournament );
-                $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-                if ( ! is_array( $master_regs ) ) {
-                    $master_regs = array();
-                }
-                $master_regs[ $new_id ] = $new_reg;
-                update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
             }
 
-            // Retroactively update existing active paid family archers if cap threshold was reached on this registration
+            // Retroactively update existing active paid family archers in one set-based batch if cap threshold was reached
             if ( $is_family_capped && ! empty( $family_archers ) ) {
+                $family_cap_batch = array();
                 foreach ( $registrations as &$r ) {
                     if ( ! isset( $r['tournament'] ) || strcasecmp( $r['tournament'], $selected_tournament ) !== 0 ) {
                         continue;
@@ -1058,17 +1179,21 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                         if ( strcasecmp( $r_status, 'Waitlist' ) === 0 || strcasecmp( $r_status, 'Cancelled' ) === 0 ) {
                             continue;
                         }
-                        if ( $r['paid'] !== 'Field Governor' && empty( $r['is_promo_free'] ) && strcasecmp( $r['paid'], 'Promo (Free)' ) === 0 ) {
-                            $r['paid'] = 'Family';
-                            if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                                sywat_waitlist_persist_record( $r, $registrations );
-                            } else {
-                                update_option( 'sywat_t_' . $active_t_slug . '_' . $r['id'], $r, false );
-                            }
+                        if ( $r['paid'] !== 'Field Governor' && empty( $r['is_promo_free'] ) && strcasecmp( $r['paid'], 'Promo (Free)' ) !== 0 ) {
+                            $r['paid']          = 'Family';
+                            $family_cap_batch[] = $r;
                         }
                     }
                 }
                 unset( $r );
+
+                if ( ! empty( $family_cap_batch ) ) {
+                    if ( function_exists( 'sywat_waitlist_persist_records_batch' ) ) {
+                        sywat_waitlist_persist_records_batch( $selected_tournament, $family_cap_batch, $registrations );
+                    } elseif ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
+                        sywat_reg_store_upsert_batch( $selected_tournament, $family_cap_batch );
+                    }
+                }
             }
 
             sywat_desk_sync_tourn_registrations( $data );
@@ -1136,11 +1261,29 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
 
         // Save Edit (Preserves explicit manual Balance Due overrides while propagating $0.00 group clearances and Family Cap changes)
         if ( $action === 'save_edit' ) {
-            $target_id = sanitize_text_field( wp_unslash( $_POST['reg_id'] ) );
-            $opt_key   = 'sywat_t_' . $active_t_slug . '_' . $target_id;
-            $reg       = get_option( $opt_key );
+            $target_id = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+            if ( $target_id === '' ) {
+                return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Failed:</strong> Missing registration identifier.</div>';
+            }
 
-            if ( $reg ) {
+            $opt_key = 'sywat_t_' . $active_t_slug . '_' . $target_id;
+            $reg     = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+                : get_option( $opt_key );
+
+            if ( ! is_array( $reg ) ) {
+                $reg = get_option( $opt_key );
+            }
+            if ( ! is_array( $reg ) && is_array( $registrations ) ) {
+                foreach ( $registrations as $candidate ) {
+                    if ( is_array( $candidate ) && isset( $candidate['id'] ) && (string) $candidate['id'] === $target_id ) {
+                        $reg = $candidate;
+                        break;
+                    }
+                }
+            }
+
+            if ( is_array( $reg ) ) {
                 $orig_name       = isset( $reg['name'] ) ? trim( (string) $reg['name'] ) : '';
                 $raw_edit_name   = trim( preg_replace( '/[[:space:]]+/', ' ', sanitize_text_field( wp_unslash( $_POST['edit_name'] ) ) ) );
                 $clean_edit_name = sywat_desk_normalize_comma_name( $raw_edit_name );
@@ -1164,9 +1307,7 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                 if ( strcasecmp( $orig_name, $edit_name ) !== 0 || (string) $orig_line !== (string) $line_idx ) {
                     $existing_dup_name = sywat_desk_find_same_line_duplicate( $registrations, $selected_tournament, $lines, $line_idx, $edit_name, $target_id );
                     if ( $existing_dup_name !== '' ) {
-                        $alert_text = '⚠️ EDIT BLOCKED:\n\n' . esc_js( $edit_name ) . ' is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $edit_name ) !== 0 ? ' (as "' . esc_js( $existing_dup_name ) . '")' : '' ) . '.';
-                        return '<div class="sywat-alert sywat-alert-danger">⚠️ Edit Blocked! <strong>' . esc_html( $edit_name ) . '</strong> is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $edit_name ) !== 0 ? ' (as <strong>' . esc_html( $existing_dup_name ) . '</strong>)' : '' ) . '.</div>' .
-                               '<script ' . $script_optout_attrs . '>document.addEventListener("DOMContentLoaded", function() { alert("' . $alert_text . '"); });</script>';
+                        return '<div class="sywat-alert sywat-alert-danger">Edit Blocked: <strong>' . esc_html( $edit_name ) . '</strong> is already registered on this shooting line' . ( strcasecmp( $existing_dup_name, $edit_name ) !== 0 ? ' (as <strong>' . esc_html( $existing_dup_name ) . '</strong>)' : '' ) . '.</div>';
                     }
                 }
 
@@ -1195,6 +1336,8 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                 $manual_due_adjusted = ( abs( $submitted_due - $orig_due ) >= 0.01 );
                 $div_changed         = ( strcasecmp( $orig_div, $division ) !== 0 || $orig_round !== $round_slug );
 
+                $reg['id']              = $target_id;
+                $reg['tournament']      = $selected_tournament;
                 $reg['name']            = $edit_name;
                 $reg['line_index']      = $line_idx;
                 $reg['line_name']       = $line_name;
@@ -1250,38 +1393,102 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
                     $reg['amount_paid'] = max( 0.00, round( floatval( $reg['amount_paid'] ) - $added_due, 2 ) );
                 }
 
-                if ( function_exists( 'sywat_waitlist_persist_record' ) ) {
-                    sywat_waitlist_persist_record( $reg, $registrations );
-                } else {
-                    update_option( $opt_key, $reg, false );
-                    foreach ( $registrations as &$r ) {
-                        if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
-                            $r = $reg;
-                        }
-                    }
-                    unset( $r );
+                $expected_version = ( isset( $_POST['expected_version'] ) && $_POST['expected_version'] !== '' )
+                    ? intval( wp_unslash( $_POST['expected_version'] ) )
+                    : null;
+                $lock_acquired    = function_exists( 'sywat_reg_store_acquire_lock' )
+                    ? sywat_reg_store_acquire_lock( $active_t_slug, 5 )
+                    : false;
+
+                if ( function_exists( 'sywat_reg_store_acquire_lock' ) && ! $lock_acquired ) {
+                    return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Busy:</strong> Another staff member is saving right now — please try again in a moment.</div>';
                 }
 
-                // Propagate $0.00 Paid clearance across linked household/booking members, or reconcile Family Cap on group/rate changes
-                $new_fam_id         = ! empty( $reg['family_id'] ) ? trim( (string) $reg['family_id'] ) : '';
-                $group_rule_changed = ( $new_fam_id !== $orig_fam_id || (string) $line_idx !== (string) $orig_line || strcasecmp( $orig_paid, $reg['paid'] ) !== 0 );
+                if ( function_exists( 'sywat_reg_store_begin_transaction' ) ) {
+                    sywat_reg_store_begin_transaction();
+                } else {
+                    $wpdb->query( 'START TRANSACTION' );
+                }
 
-                if ( $cleared_to_zero ) {
-                    sywat_desk_clear_linked_group_balances(
-                        $reg,
-                        $registrations,
-                        $selected_tournament,
-                        $active_t_slug,
-                        $lines,
-                        $use_tourn_wide_cap
-                    );
-                } elseif ( ! $manual_due_adjusted && $group_rule_changed && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
-                    if ( $orig_fam_id !== '' ) {
-                        sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $orig_line, $orig_fam_id, $registrations, $lines );
+                try {
+                    if ( function_exists( 'sywat_reg_store_upsert_record' ) ) {
+                        $upsert_args = array();
+                        if ( null !== $expected_version && $expected_version > 0 ) {
+                            $upsert_args['expected_version'] = $expected_version;
+                        }
+                        $save_res = sywat_reg_store_upsert_record( $reg, $upsert_args );
+                        if ( empty( $save_res['success'] ) ) {
+                            if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                                sywat_reg_store_rollback_transaction();
+                            } else {
+                                $wpdb->query( 'ROLLBACK' );
+                            }
+                            $err_msg = ! empty( $save_res['message'] ) ? (string) $save_res['message'] : 'Unable to save registration edit.';
+                            return '<div class="sywat-alert sywat-alert-danger"><strong>Edit Blocked:</strong> ' . esc_html( $err_msg ) . '</div>';
+                        }
+                        if ( ! empty( $save_res['record'] ) && is_array( $save_res['record'] ) ) {
+                            $reg = $save_res['record'];
+                        }
+                        foreach ( $registrations as &$r ) {
+                            if ( isset( $r['id'] ) && (string) $r['id'] === $target_id ) {
+                                $r = $reg;
+                                break;
+                            }
+                        }
+                        unset( $r );
+                    } elseif ( function_exists( 'sywat_waitlist_persist_record' ) ) {
+                        sywat_waitlist_persist_record( $reg, $registrations );
+                    } else {
+                        foreach ( $registrations as &$r ) {
+                            if ( isset( $r['id'] ) && $r['id'] === $target_id ) {
+                                $r = $reg;
+                            }
+                        }
+                        unset( $r );
                     }
-                    if ( $new_fam_id !== '' && ( $new_fam_id !== $orig_fam_id || $line_idx !== $orig_line ) ) {
-                        sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $line_idx, $new_fam_id, $registrations, $lines );
+
+                    // Propagate $0.00 Paid clearance across linked household/booking members, or reconcile Family Cap on group/rate changes
+                    $new_fam_id         = ! empty( $reg['family_id'] ) ? trim( (string) $reg['family_id'] ) : '';
+                    $group_rule_changed = ( $new_fam_id !== $orig_fam_id || (string) $line_idx !== (string) $orig_line || strcasecmp( $orig_paid, $reg['paid'] ) !== 0 );
+
+                    if ( $cleared_to_zero ) {
+                        sywat_desk_clear_linked_group_balances(
+                            $reg,
+                            $registrations,
+                            $selected_tournament,
+                            $active_t_slug,
+                            $lines,
+                            $use_tourn_wide_cap
+                        );
+                    } elseif ( ! $manual_due_adjusted && $group_rule_changed && function_exists( 'sywat_waitlist_recalculate_line_family_fees' ) ) {
+                        if ( $orig_fam_id !== '' ) {
+                            sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $orig_line, $orig_fam_id, $registrations, $lines );
+                        }
+                        if ( $new_fam_id !== '' && ( $new_fam_id !== $orig_fam_id || $line_idx !== $orig_line ) ) {
+                            sywat_waitlist_recalculate_line_family_fees( $selected_tournament, $line_idx, $new_fam_id, $registrations, $lines );
+                        }
                     }
+
+                    if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
+                        sywat_reg_store_commit_transaction();
+                    } else {
+                        $wpdb->query( 'COMMIT' );
+                    }
+                } catch ( \Throwable $e ) {
+                    if ( function_exists( 'sywat_reg_store_rollback_transaction' ) ) {
+                        sywat_reg_store_rollback_transaction();
+                    } else {
+                        $wpdb->query( 'ROLLBACK' );
+                    }
+                    throw $e;
+                } finally {
+                    if ( $lock_acquired && function_exists( 'sywat_reg_store_release_lock' ) ) {
+                        sywat_reg_store_release_lock( $active_t_slug );
+                    }
+                }
+
+                if ( ! function_exists( 'sywat_reg_store_upsert_record' ) && ! function_exists( 'sywat_waitlist_persist_record' ) ) {
+                    update_option( $opt_key, $reg, false );
                 }
 
                 sywat_desk_sync_tourn_registrations( $data );
@@ -1291,8 +1498,18 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
 
         // Delete Archer (With dynamic Household Family Cap reconciliation)
         if ( $action === 'delete_archer' ) {
-            $target_id  = sanitize_text_field( wp_unslash( $_POST['reg_id'] ) );
-            $target_reg = get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+            $target_id = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+            if ( $target_id === '' ) {
+                return '';
+            }
+
+            $target_reg = function_exists( 'sywat_reg_store_get_record' )
+                ? sywat_reg_store_get_record( $selected_tournament, $target_id )
+                : get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+
+            if ( ! is_array( $target_reg ) ) {
+                $target_reg = get_option( 'sywat_t_' . $active_t_slug . '_' . $target_id, null );
+            }
 
             if ( ! is_array( $target_reg ) && is_array( $registrations ) ) {
                 foreach ( $registrations as $candidate ) {
@@ -1306,12 +1523,10 @@ if ( ! function_exists( 'sywat_desk_handle_actions' ) ) {
             $del_line_idx = is_array( $target_reg ) && isset( $target_reg['line_index'] ) ? (string) $target_reg['line_index'] : '';
             $del_fam_id   = is_array( $target_reg ) && ! empty( $target_reg['family_id'] ) ? trim( (string) $target_reg['family_id'] ) : '';
 
-            delete_option( 'sywat_t_' . $active_t_slug . '_' . $target_id );
-
-            $master_regs = get_option( 'sywat_registrations_' . $active_t_slug, array() );
-            if ( is_array( $master_regs ) && isset( $master_regs[ $target_id ] ) ) {
-                unset( $master_regs[ $target_id ] );
-                update_option( 'sywat_registrations_' . $active_t_slug, $master_regs, false );
+            if ( function_exists( 'sywat_reg_store_delete_record' ) ) {
+                sywat_reg_store_delete_record( $selected_tournament, $target_id );
+            } else {
+                delete_option( 'sywat_t_' . $active_t_slug . '_' . $target_id );
             }
 
             $registrations = array_values( array_filter( $registrations, function( $r ) use ( $target_id ) {

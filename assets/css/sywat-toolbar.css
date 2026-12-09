@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - Toolbars, Auth Header & Inline Filter Controls
    Path: assets/css/sywat-toolbar.css
-   Version: 7.1.1
+   Version: 7.1.2
    ========================================================================== */
 
 /* Master Card Viewport Clearance (Prevents Upward Dropdown Flipping) */
@@ -9,8 +9,36 @@
     min-height: 520px;
 }
 
-/* Top Full-Width Authentication Header */
-.sywat-auth-bar { width: 100%; background: var(--sywat-navy); color: #ffffff; margin: 0 0 24px 0; padding: 14px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15); box-sizing: border-box; }
+/* Top Full-Width Authentication Header (Sticky on Scroll with WP Admin Bar Offset) */
+.sywat-auth-bar {
+    position: sticky;
+    top: 0;
+    z-index: var(--sywat-z-toolbar, 9000);
+    width: 100%;
+    background: var(--sywat-navy);
+    color: #ffffff;
+    margin: 0 0 24px 0;
+    padding: 14px 0;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    box-sizing: border-box;
+}
+
+body.admin-bar .sywat-auth-bar {
+    top: 32px;
+}
+
+@media screen and (max-width: 782px) {
+    body.admin-bar .sywat-auth-bar {
+        top: 46px;
+    }
+}
+
+@media screen and (max-width: 600px) {
+    body.admin-bar .sywat-auth-bar {
+        top: 0;
+    }
+}
+
 .sywat-auth-bar-inner { max-width: 1200px; margin: 0 auto; padding: 0 20px; display: flex; justify-content: space-between; align-items: center; box-sizing: border-box; flex-wrap: wrap; gap: 10px; }
 .sywat-auth-brand-wrapper { display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
 .sywat-auth-logo, .sywat-auth-logo-sm { height: 40px !important; width: auto !important; display: block; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3)); }
@@ -374,6 +402,31 @@
 }
 
 /* Theme mode: the top bar sits at the top of the plugin content instead of the page. */
-.sywat-auth-bar-inline { max-width: 1200px; margin: 0 auto; padding: 0 16px; box-sizing: border-box; }
-.sywat-auth-bar-inline .sywat-auth-bar { border-radius: 8px; margin-bottom: 20px; }
+.sywat-auth-bar-inline {
+    position: sticky;
+    top: 0;
+    z-index: var(--sywat-z-toolbar, 9000);
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 16px;
+    box-sizing: border-box;
+}
+
+body.admin-bar .sywat-auth-bar-inline {
+    top: 32px;
+}
+
+@media screen and (max-width: 782px) {
+    body.admin-bar .sywat-auth-bar-inline {
+        top: 46px;
+    }
+}
+
+@media screen and (max-width: 600px) {
+    body.admin-bar .sywat-auth-bar-inline {
+        top: 0;
+    }
+}
+
+.sywat-auth-bar-inline .sywat-auth-bar { position: static; border-radius: 8px; margin-bottom: 20px; }
 .sywat-auth-bar-inline .sywat-auth-bar-inner { max-width: none; }

@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk Data Layer
  * Path: includes/checkin/checkin-data.php
- * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Gates legacy option migrations behind a one-time completion flag, excludes historical_import archives and "_hist_" rows from dropdowns and shooter history caches, queries active-tournament registrations via indexed wp_options prefixes, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership and tournament registration datasets for formatting by includes/checkin/checkin-helpers.php.
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, indexed non-historical option queries, omitted closing PHP tag.
+ * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Excludes historical_import archives and "_hist_" rows from tournament dropdowns, scopes shop history fallback caching (sywat_history_profiles_v2_cache) strictly to actual <18-month tournament competition dates while excluding Guest, No-Show, Cancelled, Waitlist, and retired shooting styles, scopes multi-shop tournament visibility via sywat_can_view_all_shops() and canonical 4-tier sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) resolution (preventing unassigned cross-shop leakage), queries active-tournament registrations via indexed InnoDB queries (sywat_reg_store_get_tournament_records) strictly for the verified scoped tournament, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, zero one-time install migrations (isolated in checkin-install.php), shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.1
+ * Version: 7.7.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @param array $reg   Archer registration dataset.
  * @param array $lines Shooting line configuration array.
- * @return string Resolved array line key index.
+ * @return string      Resolved array line key index.
  */
 if ( ! function_exists( 'sywat_desk_resolve_line_idx' ) ) {
     function sywat_desk_resolve_line_idx( $reg, $lines ) {
@@ -40,48 +40,6 @@ if ( ! function_exists( 'sywat_desk_resolve_line_idx' ) ) {
             }
         }
         return isset( $reg['line_index'] ) ? (string) $reg['line_index'] : '0';
-    }
-}
-
-/**
- * Runs one-time legacy database migrations for registration option keys.
- * Gated behind an autoloaded completion flag so wp_options is not scanned on every page load.
- *
- * @return void
- */
-if ( ! function_exists( 'sywat_desk_run_migrations' ) ) {
-    function sywat_desk_run_migrations() {
-        if ( get_option( 'sywat_desk_migrations_v1_done' ) === '1' ) {
-            return;
-        }
-
-        global $wpdb;
-
-        $legacy_data = get_option( 'sywat_registrations' );
-        if ( is_array( $legacy_data ) && ! empty( $legacy_data ) ) {
-            foreach ( $legacy_data as $reg ) {
-                if ( isset( $reg['id'] ) && isset( $reg['tournament'] ) ) {
-                    $t_slug = sanitize_title( $reg['tournament'] );
-                    update_option( 'sywat_t_' . $t_slug . '_' . $reg['id'], $reg, false );
-                }
-            }
-            delete_option( 'sywat_registrations' );
-            delete_option( 'sywat_reg_index' );
-        }
-
-        $old_regs = $wpdb->get_results( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_reg_%'" );
-        if ( ! empty( $old_regs ) ) {
-            foreach ( $old_regs as $row ) {
-                $reg_data = maybe_unserialize( $row->option_value );
-                if ( is_array( $reg_data ) && isset( $reg_data['tournament'] ) && isset( $reg_data['id'] ) ) {
-                    $t_slug = sanitize_title( $reg_data['tournament'] );
-                    update_option( 'sywat_t_' . $t_slug . '_' . $reg_data['id'], $reg_data, false );
-                }
-                delete_option( $row->option_name );
-            }
-        }
-
-        update_option( 'sywat_desk_migrations_v1_done', '1', true );
     }
 }
 
@@ -110,6 +68,7 @@ if ( ! function_exists( 'sywat_desk_build_promo_rules_payload' ) ) {
         if ( is_array( $t_data ) ) {
             $season_slug = ! empty( $t_data['season_slug'] ) ? $t_data['season_slug'] : ( ! empty( $t_data['season'] ) ? $t_data['season'] : '' );
         }
+
         $season_rec      = ( $season_slug !== '' && is_array( $seasons ) && isset( $seasons[ $season_slug ] ) ) ? $seasons[ $season_slug ] : null;
         $season_promo_on = is_array( $season_rec ) && ! empty( $season_rec['promo_enabled'] );
 
@@ -126,10 +85,15 @@ if ( ! function_exists( 'sywat_desk_build_promo_rules_payload' ) ) {
 
         $all_regs        = array();
         $candidate_names = array();
+
         if ( $any_prof_promo ) {
-            $all_regs = function_exists( 'sywat_get_all_registrations' )
-                ? sywat_get_all_registrations( $all_tournaments )
-                : ( is_array( $current_tourn_regs ) ? $current_tourn_regs : array() );
+            if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+                $all_regs = sywat_reg_store_get_all_active_records( $all_tournaments );
+            } elseif ( function_exists( 'sywat_get_all_registrations' ) ) {
+                $all_regs = sywat_get_all_registrations( $all_tournaments );
+            } else {
+                $all_regs = is_array( $current_tourn_regs ) ? $current_tourn_regs : array();
+            }
 
             if ( is_array( $all_regs ) ) {
                 foreach ( $all_regs as $reg ) {
@@ -177,7 +141,7 @@ if ( ! function_exists( 'sywat_desk_build_promo_rules_payload' ) ) {
 /**
  * Fetches and prepares raw Check-In Desk portal state datasets (zero presentation formatting).
  *
- * @return array Aggregated raw state array containing tournaments, lines, registrations, pricing profiles, and division/style configs.
+ * @return array Aggregated raw state array containing tournaments, lines, registrations, pricing profiles, division/style configs, and UTC server_timestamp.
  */
 if ( ! function_exists( 'sywat_desk_get_data' ) ) {
     function sywat_desk_get_data() {
@@ -185,10 +149,20 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
 
         $user = wp_get_current_user();
 
-        // Administrative & Desk Control roles
-        $admin_roles  = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor', 'sywat_shop_manager' );
-        $is_admin     = (bool) array_intersect( $admin_roles, (array) $user->roles );
-        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : 'shop_ccr';
+        // Statewide multi-shop visibility controlled via Roles Manager (view_all_shops)
+        $is_admin = function_exists( 'sywat_can_view_all_shops' )
+            ? sywat_can_view_all_shops()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
+
+        $all_shops = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array();
+        if ( ! is_array( $all_shops ) ) {
+            $all_shops = array();
+        }
+
+        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+        if ( $user_shop_id !== '' && function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+            $user_shop_id = sywat_resolve_canonical_shop_id( $user_shop_id, $all_shops );
+        }
 
         $all_tournaments = get_option( 'sywat_tournaments_list', array() );
         if ( empty( $all_tournaments ) || ! is_array( $all_tournaments ) ) {
@@ -221,17 +195,19 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         $scoped_raw = array();
         foreach ( $all_tournaments as $t_name => $t_data ) {
             $is_explicitly_requested = ( ! empty( $requested_tourn ) && strcasecmp( $t_name, $requested_tourn ) === 0 );
+
             if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) && ! $is_explicitly_requested ) {
                 continue;
             }
 
-            $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( ! $is_admin && $t_shop !== $user_shop_id ) {
+            $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+            if ( ! $is_admin && ( $user_shop_id === '' || $t_shop !== $user_shop_id ) ) {
                 continue;
             }
 
             $is_saved_preference = ( $saved_user_t !== '' && strcasecmp( $t_name, $saved_user_t ) === 0 );
-
             if ( ! $is_explicitly_requested && ! $is_saved_preference && ! empty( $active_season_keys ) ) {
                 $t_season = '';
                 if ( is_array( $t_data ) ) {
@@ -250,8 +226,10 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                 if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) ) {
                     continue;
                 }
-                $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-                if ( $is_admin || $t_shop === $user_shop_id ) {
+                $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                    ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                    : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+                if ( $is_admin || ( $user_shop_id !== '' && $t_shop === $user_shop_id ) ) {
                     $scoped_raw[ $t_name ] = $t_data;
                 }
             }
@@ -290,31 +268,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             }
         }
 
-        // 3. Active Volunteer Hub tournament or global active tournament
-        if ( empty( $selected_tournament ) ) {
-            $active_hubs = get_option( 'sywat_active_tournaments', array() );
-            if ( is_array( $active_hubs ) && ! empty( $active_hubs ) ) {
-                $hub_any = '';
-                foreach ( $sorted_keys as $k ) {
-                    if ( in_array( $k, $active_hubs, true ) ) {
-                        $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
-                            ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ] )
-                            : ( isset( $scoped_raw[ $k ]['shop_id'] ) ? (string) $scoped_raw[ $k ]['shop_id'] : '' );
-                        if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
-                            $selected_tournament = $k;
-                            break;
-                        }
-                        if ( $hub_any === '' ) {
-                            $hub_any = $k;
-                        }
-                    }
-                }
-                if ( empty( $selected_tournament ) && $hub_any !== '' ) {
-                    $selected_tournament = $hub_any;
-                }
-            }
-        }
-
+        // 3. Global active tournament fallback
         if ( empty( $selected_tournament ) ) {
             $global_curr = trim( (string) get_option( 'sywat_current_tournament', '' ) );
             if ( $global_curr !== '' ) {
@@ -336,20 +290,18 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             $today_ymd     = current_time( 'Y-m-d' );
             $shop_upcoming = array();
             $any_upcoming  = array();
-
             foreach ( $sorted_keys as $k ) {
                 $s_date = isset( $scoped_raw[ $k ]['start_date'] ) ? $scoped_raw[ $k ]['start_date'] : '';
                 if ( ! empty( $s_date ) && $s_date >= $today_ymd ) {
                     $any_upcoming[ $k ] = $s_date;
                     $t_shop             = function_exists( 'sywat_get_tournament_shop_id' )
-                        ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ] )
+                        ? (string) sywat_get_tournament_shop_id( $scoped_raw[ $k ], $k, $all_shops )
                         : ( isset( $scoped_raw[ $k ]['shop_id'] ) ? (string) $scoped_raw[ $k ]['shop_id'] : '' );
                     if ( ! empty( $user_shop_id ) && $t_shop === (string) $user_shop_id ) {
                         $shop_upcoming[ $k ] = $s_date;
                     }
                 }
             }
-
             if ( ! empty( $shop_upcoming ) ) {
                 asort( $shop_upcoming );
                 reset( $shop_upcoming );
@@ -395,21 +347,18 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             ? $scoped_raw[ $selected_tournament ]
             : ( isset( $all_tournaments[ $selected_tournament ] ) ? $all_tournaments[ $selected_tournament ] : array() );
 
-        $lines = isset( $tournaments[ $selected_tournament ] ) && is_array( $tournaments[ $selected_tournament ] )
-            ? $tournaments[ $selected_tournament ]
-            : array();
+        $lines = isset( $tournaments[ $selected_tournament ] ) && is_array( $tournaments[ $selected_tournament ] ) ? $tournaments[ $selected_tournament ] : array();
         if ( ! empty( $lines ) && function_exists( 'sywat_compare_tournament_lines' ) ) {
             uasort( $lines, 'sywat_compare_tournament_lines' );
         }
+
         $active_t_slug = sanitize_title( $selected_tournament );
 
         // Resolve active Pricing & Round Profiles for the selected tournament
         $t_profiles       = ( ! empty( $selected_tournament ) && function_exists( 'sywat_get_tournament_pricing_profiles' ) )
             ? sywat_get_tournament_pricing_profiles( ! empty( $selected_t_data ) ? $selected_t_data : $selected_tournament )
             : array();
-        $default_prof     = ! empty( $t_profiles )
-            ? reset( $t_profiles )
-            : ( function_exists( 'sywat_get_default_pricing_profile' ) ? sywat_get_default_pricing_profile() : array() );
+        $default_prof     = ! empty( $t_profiles ) ? reset( $t_profiles ) : ( function_exists( 'sywat_get_default_pricing_profile' ) ? sywat_get_default_pricing_profile() : array() );
         $default_prof_key = is_array( $default_prof ) && ! empty( $default_prof['slug'] ) ? $default_prof['slug'] : 'indoor';
         $init_adult_rate  = is_array( $default_prof ) && isset( $default_prof['adult_rate'] ) ? floatval( $default_prof['adult_rate'] ) : 30.00;
         $init_youth_rate  = is_array( $default_prof ) && isset( $default_prof['youth_rate'] ) ? floatval( $default_prof['youth_rate'] ) : 25.00;
@@ -425,7 +374,6 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             ! $tournament_switched &&
             ( $selected_line_idx === 'all' || isset( $lines[ $selected_line_idx ] ) )
         );
-
         if ( ! $is_valid_explicit_line ) {
             $first_open_line_idx = 'all';
             foreach ( $lines as $raw_idx => $line_cfg ) {
@@ -436,7 +384,6 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
                     ! empty( $line_cfg['closed'] ) ||
                     ( isset( $line_cfg['status'] ) && strcasecmp( trim( (string) $line_cfg['status'] ), 'closed' ) === 0 )
                 );
-
                 if ( ! $is_closed_opt && ! $is_cfg_closed ) {
                     $first_open_line_idx = $idx_str;
                     break;
@@ -445,67 +392,211 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             $selected_line_idx = $first_open_line_idx;
         }
 
+        // Load active tournament registrations strictly for the verified scoped tournament via indexed InnoDB store
         $registrations = array();
-        if ( $active_t_slug !== '' ) {
-            $results = $wpdb->get_results( $wpdb->prepare(
-                "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
-            ) );
-
-            if ( is_array( $results ) ) {
-                foreach ( $results as $row ) {
-                    $reg_data = maybe_unserialize( $row->option_value );
-                    if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
-                        $registrations[] = $reg_data;
+        if ( $active_t_slug !== '' && isset( $scoped_raw[ $selected_tournament ] ) ) {
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                $registrations = sywat_reg_store_get_tournament_records(
+                    $selected_tournament,
+                    array(
+                        'exclude_historical' => true,
+                    )
+                );
+            } else {
+                $results = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                        $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
+                    )
+                );
+                if ( is_array( $results ) ) {
+                    foreach ( $results as $row ) {
+                        $reg_data = maybe_unserialize( $row->option_value );
+                        if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
+                            $registrations[] = $reg_data;
+                        }
                     }
                 }
             }
         }
 
-        // High Concurrency Caching: Wrap active-tournament DB history lookup in Transient (excluding archived "_hist_" rows)
-        $history_profiles = get_transient( 'sywat_history_profiles_cache' );
-        if ( false === $history_profiles || ! is_array( $history_profiles ) ) {
-            $all_db_results   = $wpdb->get_results( "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\\_hist\\_%'" );
-            $history_profiles = array( 'exact' => array(), 'fl' => array() );
+        // Database-Driven Shooting Styles & Inactive Style Blacklist (hoisted once before history cache & dropdown assembly)
+        $sywat_styles    = array();
+        $active_styles   = array();
+        $inactive_styles = array();
 
-            if ( is_array( $all_db_results ) ) {
-                foreach ( $all_db_results as $row ) {
-                    $r = maybe_unserialize( $row->option_value );
-                    if ( is_array( $r ) && ! empty( $r['name'] ) && empty( $r['historical_import'] ) ) {
-                        $clean_name = trim( $r['name'] );
-                        if ( empty( $clean_name ) ) {
-                            continue;
-                        }
-
-                        $div_val   = isset( $r['division'] ) ? $r['division'] : '';
-                        $gen_val   = isset( $r['gender'] ) ? $r['gender'] : '';
-                        $style_val = isset( $r['style'] ) ? $r['style'] : '';
-                        $paid_val  = isset( $r['paid'] ) ? $r['paid'] : '';
-
-                        if ( $div_val === 'No Show' || $style_val === 'No Show' || empty( $div_val ) || empty( $style_val ) ) {
-                            continue;
-                        }
-
-                        $norm_key = strtolower( preg_replace( '/[[:space:]]+/', ' ', $clean_name ) );
-                        $parts    = explode( ' ', $norm_key );
-                        $fl_key   = ( count( $parts ) > 1 ) ? reset( $parts ) . '___' . end( $parts ) : $norm_key;
-
-                        $profile_data = array(
-                            'full_name' => $clean_name,
-                            'division'  => $div_val,
-                            'gender'    => $gen_val,
-                            'style'     => $style_val,
-                            'paid'      => $paid_val,
-                        );
-
-                        $history_profiles['exact'][ $norm_key ] = $profile_data;
-                        if ( ! isset( $history_profiles['fl'][ $fl_key ] ) ) {
-                            $history_profiles['fl'][ $fl_key ] = $profile_data;
+        if ( function_exists( 'sywat_get_shooting_styles' ) ) {
+            $style_records = sywat_get_shooting_styles( true );
+            if ( is_array( $style_records ) && ! empty( $style_records ) ) {
+                foreach ( $style_records as $s_rec ) {
+                    if ( empty( $s_rec['label'] ) ) {
+                        continue;
+                    }
+                    $s_label        = $s_rec['label'];
+                    $s_status       = isset( $s_rec['status'] ) ? $s_rec['status'] : 'active';
+                    $sywat_styles[] = $s_label;
+                    if ( $s_status === 'active' ) {
+                        $active_styles[] = $s_label;
+                    } else {
+                        $inactive_styles[ strtolower( trim( (string) $s_label ) ) ] = true;
+                        if ( ! empty( $s_rec['code'] ) ) {
+                            $inactive_styles[ strtolower( trim( (string) $s_rec['code'] ) ) ] = true;
                         }
                     }
                 }
             }
-            set_transient( 'sywat_history_profiles_cache', $history_profiles, 15 * MINUTE_IN_SECONDS );
+        }
+
+        // High Concurrency Caching: 15-minute transient scoped strictly to <18-month tournament competition dates
+        $history_profiles = get_transient( 'sywat_history_profiles_v2_cache' );
+        if ( false === $history_profiles || ! is_array( $history_profiles ) ) {
+            $history_profiles = array( 'exact' => array(), 'fl' => array() );
+            $now_ts           = function_exists( 'current_time' ) ? current_time( 'timestamp' ) : time();
+            $cutoff_ts        = strtotime( '-18 months', $now_ts );
+            $cutoff_ymd       = ( false !== $cutoff_ts ) ? gmdate( 'Y-m-d', $cutoff_ts ) : gmdate( 'Y-m-d', $now_ts - ( 548 * DAY_IN_SECONDS ) );
+
+            $eligible_t_dates = array();
+            foreach ( $all_tournaments as $t_name => $t_cfg ) {
+                if ( is_array( $t_cfg ) && ! empty( $t_cfg['historical_import'] ) ) {
+                    continue;
+                }
+                $t_slug = sanitize_title( (string) $t_name );
+                if ( $t_slug === '' ) {
+                    continue;
+                }
+
+                $comp_ymd = '';
+                if ( is_array( $t_cfg ) ) {
+                    $raw_end  = ! empty( $t_cfg['end_date'] ) ? trim( (string) $t_cfg['end_date'] ) : '';
+                    $raw_strt = ! empty( $t_cfg['start_date'] ) ? trim( (string) $t_cfg['start_date'] ) : '';
+                    $cand_dt  = ( $raw_end !== '' && strpos( $raw_end, '0000' ) !== 0 ) ? $raw_end : $raw_strt;
+                    if ( $cand_dt !== '' && strpos( $cand_dt, '0000' ) !== 0 ) {
+                        $c_ts = strtotime( $cand_dt );
+                        if ( false !== $c_ts ) {
+                            $comp_ymd = gmdate( 'Y-m-d', $c_ts );
+                        }
+                    }
+                }
+
+                if ( $comp_ymd === '' || $comp_ymd >= $cutoff_ymd ) {
+                    $eligible_t_dates[ $t_slug ] = $comp_ymd;
+                }
+            }
+
+            $source_records = array();
+            if ( function_exists( 'sywat_reg_store_get_all_active_records' ) ) {
+                $source_records = sywat_reg_store_get_all_active_records( $all_tournaments );
+            } else {
+                $all_db_results = $wpdb->get_results( "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE 'sywat_t_%' AND option_name NOT LIKE '%\\_hist\\_%'" );
+                if ( is_array( $all_db_results ) ) {
+                    foreach ( $all_db_results as $row ) {
+                        $unser = maybe_unserialize( $row->option_value );
+                        if ( is_array( $unser ) ) {
+                            $source_records[] = $unser;
+                        }
+                    }
+                }
+            }
+
+            $has_norm_fl    = function_exists( 'sywat_normalize_name_first_last' );
+            $has_match_keys = function_exists( 'sywat_normalize_archer_match_keys' );
+            $has_style_find = function_exists( 'sywat_find_shooting_style' );
+
+            foreach ( $source_records as $r ) {
+                if ( ! is_array( $r ) || empty( $r['name'] ) || ! empty( $r['historical_import'] ) ) {
+                    continue;
+                }
+
+                $r_status = isset( $r['status'] ) ? trim( (string) $r['status'] ) : '';
+                if ( strcasecmp( $r_status, 'Cancelled' ) === 0 || strcasecmp( $r_status, 'Waitlist' ) === 0 ) {
+                    continue;
+                }
+
+                $r_t_slug = ! empty( $r['tournament'] ) ? sanitize_title( (string) $r['tournament'] ) : '';
+                if ( $r_t_slug !== '' && ! array_key_exists( $r_t_slug, $eligible_t_dates ) ) {
+                    continue;
+                }
+
+                // Enforce 18-month check on record timestamp when tournament had no explicit date
+                if ( $r_t_slug === '' || $eligible_t_dates[ $r_t_slug ] === '' ) {
+                    $r_dt = ! empty( $r['created_at'] ) ? (string) $r['created_at'] : ( ! empty( $r['updated_at'] ) ? (string) $r['updated_at'] : '' );
+                    if ( $r_dt !== '' && strpos( $r_dt, '0000' ) !== 0 ) {
+                        $r_ts = strtotime( $r_dt );
+                        if ( false !== $r_ts && $r_ts < $cutoff_ts ) {
+                            continue;
+                        }
+                    }
+                }
+
+                $clean_name = trim( (string) $r['name'] );
+                if ( $has_norm_fl ) {
+                    $clean_name = sywat_normalize_name_first_last( $clean_name );
+                }
+                if ( $clean_name === '' || stripos( $clean_name, '[guest]' ) !== false ) {
+                    continue;
+                }
+
+                $div_val   = isset( $r['division'] ) ? trim( (string) $r['division'] ) : '';
+                $gen_val   = isset( $r['gender'] ) ? trim( (string) $r['gender'] ) : '';
+                $style_val = isset( $r['style'] ) ? trim( (string) $r['style'] ) : '';
+                $type_val  = isset( $r['type'] ) ? trim( (string) $r['type'] ) : '';
+                $paid_val  = isset( $r['paid'] ) ? trim( (string) $r['paid'] ) : '';
+                $phone_val = isset( $r['phone'] ) ? trim( (string) $r['phone'] ) : '';
+
+                if (
+                    $div_val === '' ||
+                    $style_val === '' ||
+                    strcasecmp( $div_val, 'No Show' ) === 0 ||
+                    strcasecmp( $style_val, 'No Show' ) === 0 ||
+                    strcasecmp( $type_val, 'No Show' ) === 0 ||
+                    strcasecmp( $style_val, 'Guest' ) === 0 ||
+                    strcasecmp( $type_val, 'Guest' ) === 0
+                ) {
+                    continue;
+                }
+
+                $st_rec = $has_style_find ? sywat_find_shooting_style( $style_val ) : null;
+                if ( is_array( $st_rec ) ) {
+                    if ( isset( $st_rec['status'] ) && $st_rec['status'] !== 'active' ) {
+                        continue;
+                    }
+                    if ( ! empty( $st_rec['label'] ) ) {
+                        $style_val = trim( (string) $st_rec['label'] );
+                    }
+                } elseif ( isset( $inactive_styles[ strtolower( $style_val ) ] ) ) {
+                    continue;
+                }
+
+                if ( $has_match_keys ) {
+                    $m_keys   = sywat_normalize_archer_match_keys( $clean_name );
+                    $norm_key = $m_keys['exact'];
+                    $fl_key   = $m_keys['fl'];
+                } else {
+                    $norm_key = strtolower( preg_replace( '/[[:space:]]+/', ' ', $clean_name ) );
+                    $parts    = explode( ' ', $norm_key );
+                    $fl_key   = ( count( $parts ) > 1 ) ? reset( $parts ) . '___' . end( $parts ) : $norm_key;
+                }
+
+                if ( $norm_key === '' ) {
+                    continue;
+                }
+
+                $profile_data = array(
+                    'full_name' => $clean_name,
+                    'division'  => $div_val,
+                    'gender'    => $gen_val,
+                    'style'     => $style_val,
+                    'paid'      => $paid_val,
+                    'phone'     => $phone_val,
+                );
+
+                $history_profiles['exact'][ $norm_key ] = $profile_data;
+                if ( $fl_key !== '' && ! isset( $history_profiles['fl'][ $fl_key ] ) ) {
+                    $history_profiles['fl'][ $fl_key ] = $profile_data;
+                }
+            }
+
+            set_transient( 'sywat_history_profiles_v2_cache', $history_profiles, 15 * MINUTE_IN_SECONDS );
         }
 
         // Aggregate raw family membership records; human-readable group labels are formatted in checkin-helpers.php
@@ -515,16 +606,12 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             if ( empty( $fid ) ) {
                 continue;
             }
-
             $is_fam = ( isset( $r['paid'] ) && strcasecmp( $r['paid'], 'Family' ) === 0 )
-                   || ( ! empty( $r['rate_type'] ) && stripos( $r['rate_type'], 'family' ) !== false );
-
+                || ( ! empty( $r['rate_type'] ) && stripos( $r['rate_type'], 'family' ) !== false );
             if ( ! $is_fam ) {
                 continue;
             }
-
             $resolved_l_idx = sywat_desk_resolve_line_idx( $r, $lines );
-
             if ( ! isset( $family_members_by_id[ $fid ] ) ) {
                 $family_members_by_id[ $fid ] = array(
                     'line_idx'    => $resolved_l_idx,
@@ -537,7 +624,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             }
         }
 
-        // Database-Driven Age Divisions, Shooting Styles, Legacy Alias Map & Client Metadata
+        // Database-Driven Age Divisions, Legacy Alias Map & Client Metadata
         $divs           = array();
         $active_divs    = array();
         $divisions_meta = array();
@@ -610,25 +697,6 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
 
         $genders = array( 'Male', 'Female', 'No Show' );
 
-        $sywat_styles  = array();
-        $active_styles = array();
-        if ( function_exists( 'sywat_get_shooting_styles' ) ) {
-            $style_records = sywat_get_shooting_styles( true );
-            if ( is_array( $style_records ) && ! empty( $style_records ) ) {
-                foreach ( $style_records as $s_rec ) {
-                    if ( empty( $s_rec['label'] ) ) {
-                        continue;
-                    }
-                    $s_label        = $s_rec['label'];
-                    $s_status       = isset( $s_rec['status'] ) ? $s_rec['status'] : 'active';
-                    $sywat_styles[] = $s_label;
-                    if ( $s_status === 'active' ) {
-                        $active_styles[] = $s_label;
-                    }
-                }
-            }
-        }
-
         if ( empty( $sywat_styles ) ) {
             $sywat_styles  = array(
                 'FS – Freestyle',
@@ -686,6 +754,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         );
 
         return array(
+            'server_timestamp'          => gmdate( 'Y-m-d H:i:s' ),
             'is_admin'                  => $is_admin,
             'user_shop_id'              => $user_shop_id,
             'tournaments'               => $tournaments,

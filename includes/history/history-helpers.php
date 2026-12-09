@@ -5,7 +5,7 @@
  * Description: Pure parsing, normalization, and payload formatting helpers for migrating historical TFAA seasons, tournament manifests, and 1-day / 2-day / 3-day event scorecards (including Inside-Out "I/Os" tie-breaker counts) from texasfieldarchery.org into independent archived records.
  * Compliance: Pure helper layer — zero direct SQL queries, zero get_option()/update_option() calls, zero remote HTTP requests, zero HTML echo, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.2
+ * Version: 1.1.3
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -340,13 +340,19 @@ if ( ! function_exists( 'sywat_history_strip_tfaa_class_code' ) ) {
             return '';
         }
 
-        $clean = preg_replace(
-            '/\s+(?:MS|SS|YA|C|Y|A|S|P)[MF](?:BHFS|FSL-R|FSLR|FSL|FSPRO|FS|MBH|BBC|BBR|BB|TRAD|LB|GEN)$/',
-            '',
-            $clean
-        );
+        $code_pattern = '(?:MS|SS|YA|C|Y|A|S|P)[MF](?:BHFS|FSL-R|FSLR|FSL|FSPRO|FS|MBH|BBC|BBR|BB|TRAD|LB|GEN)';
 
-        return trim( (string) $clean );
+        $updated = preg_replace( '/\s+' . $code_pattern . '$/i', '', $clean );
+        if ( is_string( $updated ) && $updated !== $clean ) {
+            return trim( $updated );
+        }
+
+        $updated = preg_replace( '/(?<=[A-Za-z])' . $code_pattern . '$/i', '', $clean );
+        if ( is_string( $updated ) ) {
+            return trim( $updated );
+        }
+
+        return $clean;
     }
 }
 

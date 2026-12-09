@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Historical TFAA Results Importer View Renderer
  * Path: includes/history/history-views.php
- * Description: Renders the [sywat_history_import] administrative portal for permanently stored and newly discovered historical TFAA seasons, per-season tournament manifests with live import status badges (#sywat_history_events_modal), single-season or multi-season batch selection, and chunked AJAX progress/activity logs (#sywat_history_progress_modal).
+ * Description: Renders the [sywat_history_import] administrative portal for permanently stored and newly discovered historical TFAA seasons, per-season tournament manifests with live import status badges (#sywat_history_events_modal), single-season or multi-season batch selection, and chunked AJAX progress/activity logs (#sywat_history_progress_modal). Gated by the dedicated sywat_can_import_history() Roles Manager capability.
  * Compliance: Pure view layer — zero output at include time, zero direct SQL queries, zero inline style attributes, zero embedded script blocks, zero inline JS event handlers, Modal Markup Contract compliant, accessible inline SVGs, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.0
+ * Version: 1.2.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -23,8 +23,8 @@ if ( ! function_exists( 'sywat_render_history_importer_view' ) ) {
             return '<div class="sywat-wrap"><div class="sywat-alert sywat-alert-danger">The TFAA Historical Importer module is currently disabled.</div></div>';
         }
 
-        if ( ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
-            return '<div class="sywat-wrap"><div class="sywat-alert sywat-alert-danger">Access denied. Administrator or Season Manager privileges are required to import historical TFAA results.</div></div>';
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_history' ) || ! sywat_can_import_history() ) {
+            return '<div class="sywat-wrap"><div class="sywat-alert sywat-alert-danger">Access denied. Historical TFAA Importer access is required.</div></div>';
         }
 
         if ( function_exists( 'sywat_history_enqueue_assets' ) ) {

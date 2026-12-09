@@ -3,7 +3,7 @@
  * Plugin Name: SYWAT Archery Manager
  * Plugin URI:  https://ccrstaffshooters.com
  * Description: Unified portal for tournament management, check-in desk, score entry, season tracking, and historical results lookup.
- * Version:     7.7.12
+ * Version:     7.9.2
  * Author:      SYWAT Archery
  * Text Domain: sywat-archery
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Define Plugin Constants
 define( 'SYWAT_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SYWAT_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
-define( 'SYWAT_PLUGIN_VERSION', '7.7.12' );
+define( 'SYWAT_PLUGIN_VERSION', '7.9.2' );
 
 // Toggleable Historical TFAA Importer Module (set to false once historical migration is complete)
 if ( ! defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) ) {
@@ -25,11 +25,14 @@ if ( ! defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) ) {
 // Load Central Roles & Permissions Management Sub-Module First
 require_once SYWAT_PLUGIN_DIR . 'includes/core/class-sywat-permissions.php';
 
-// Trigger automatic role registration upon plugin activation
+// Trigger automatic role registration and InnoDB registration store provisioning upon plugin activation
 register_activation_hook( __FILE__, 'sywat_archery_activate' );
 function sywat_archery_activate() {
     if ( function_exists( 'sywat_register_custom_roles' ) ) {
         sywat_register_custom_roles();
+    }
+    if ( function_exists( 'sywat_reg_store_activate' ) ) {
+        sywat_reg_store_activate();
     }
 }
 
@@ -39,11 +42,22 @@ function sywat_archery_activate() {
 // or page-builder editors). jQuery is not required by any plugin script.
 require_once SYWAT_PLUGIN_DIR . 'includes/core/class-sywat-frontend.php';
 
+// Load Atomic InnoDB Registration & Live-Ops Store Sub-Module
+if ( file_exists( SYWAT_PLUGIN_DIR . 'includes/reg-store/class-sywat-reg-store.php' ) ) {
+    require_once SYWAT_PLUGIN_DIR . 'includes/reg-store/class-sywat-reg-store.php';
+}
+
+// Load Roles & Permissions Manager UI Sub-Module ([sywat_manage_roles])
+if ( file_exists( SYWAT_PLUGIN_DIR . 'includes/roles/class-sywat-roles.php' ) ) {
+    require_once SYWAT_PLUGIN_DIR . 'includes/roles/class-sywat-roles.php';
+}
+
 // Load Shared Core Engines & Utilities
 require_once SYWAT_PLUGIN_DIR . 'includes/shooting-styles/class-sywat-shooting-styles.php'; // Shooting Styles & Divisions Configuration Engine ([sywat_shooting_styles])
 if ( file_exists( SYWAT_PLUGIN_DIR . 'includes/pricing/class-sywat-pricing.php' ) ) {
     require_once SYWAT_PLUGIN_DIR . 'includes/pricing/class-sywat-pricing.php';               // Dynamic Pricing, Round Formats & Promoter Engine ([sywat_pricing])
 }
+require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-archer-identity-data.php';           // Unified Archer Identity Cache Reader
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-archer-identity-helpers.php';        // Unified Archer Identity & Historical Profile Resolution Engine
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-spreadsheet-helpers.php';            // Native .xlsx Template Builder & Spreadsheet Parser Helpers
 require_once SYWAT_PLUGIN_DIR . 'includes/common/sywat-tfaa-sync.php';

@@ -2,10 +2,10 @@
 /**
  * POC Sub-Module: TFAA Gender & Pro Status Reconciliation Modal View
  * Path: includes/members/reconcile/modal-tfaa-reconcile.php
- * Description: Renders the on-demand, paginated TFAA Gender & Pro Status reconciliation modal (#sywat_tfaa_reconcile_modal) when triggered via ?reconcile_tfaa=1. Uses a single shared <datalist> (O(M) memory) and 50-row server-side pagination to prevent memory exhaustion at enterprise scale.
+ * Description: Renders the on-demand, paginated TFAA Gender & Pro Status reconciliation modal (#sywat_tfaa_reconcile_modal) when triggered via ?reconcile_tfaa=1. Uses a single shared <datalist> (O(M) memory) and 50-row server-side pagination to prevent memory exhaustion at enterprise scale. Gated by the dedicated sywat_can_import_reset_members() Roles Manager capability.
  * Compliance: Zero inline styles, zero inline JS handlers, zero embedded scripts, zero emojis, omitted closing PHP tag. Follows .sywat-modal-backdrop > .sywat-modal-content > .sywat-modal-header / .sywat-modal-body contract. Self-contained for removal post-POC.
  * Author: SYWAT Archery
- * Version: 1.1.0
+ * Version: 1.1.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -17,7 +17,7 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
      * @param array|null $preloaded_archers Optional pre-fetched flat archer array.
      */
     function sywat_render_tfaa_reconcile_modal( $preloaded_archers = null ) {
-        if ( ! current_user_can( 'administrator' ) ) {
+        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_import_reset_members' ) || ! sywat_can_import_reset_members() ) {
             return;
         }
 

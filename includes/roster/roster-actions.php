@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Archer Roster Action Handlers (Edit, Remove & Line Purge)
  * Path: includes/roster/roster-actions.php
- * Description: Handles editing archer registrations (including Pre-Reg / Waitlist status sync, canonical archer name enforcement across comma-inverted/middle-initial/alias inputs only when the name changes, First+Last same-line duplicate guard, round/pricing profile persistence, automatic fee recalculation on division/round changes, Promotional Free Entry handling, and database-driven shooting style & division rule enforcement), removing individual shooters, and clearing active line rosters while reconciling dynamic Household Family Cap fees and multi-store persistence.
- * Compliance: Pure action layer — zero HTML echo at include time, zero script/style tags, O(N) tournament-scoped scans, omitted closing PHP tag.
+ * Description: Handles editing archer registrations (including Pre-Reg / Waitlist status sync, canonical archer name enforcement across comma-inverted/middle-initial/alias inputs only when the name changes, First+Last same-line duplicate guard, round/pricing profile persistence, automatic fee recalculation on division/round changes, Promotional Free Entry handling, and database-driven shooting style & division rule enforcement), removing individual shooters via InnoDB store helpers, and clearing active line rosters via set-based batch deletion while reconciling dynamic Household Family Cap fees and multi-store persistence.
+ * Compliance: Pure action layer — zero HTML echo at include time, zero script/style tags, O(N) tournament-scoped scans, InnoDB record/batch deletion, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.1
+ * Version: 7.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -110,8 +110,8 @@ if ( ! function_exists( 'sywat_roster_sanitize_style_for_division' ) ) {
 }
 
 /**
- * Remove a registration record cleanly from per-record option storage, tournament-scoped
- * cache, legacy global cache (only if present), and the in-memory $registrations array.
+ * Remove a registration record cleanly from the indexed InnoDB store (with legacy fallback)
+ * and prune it from the in-memory $registrations array.
  *
  * @param string $tourn_name    Tournament name.
  * @param string $reg_id        Registration ID to remove.
@@ -123,22 +123,26 @@ if ( ! function_exists( 'sywat_roster_delete_record_storage' ) ) {
         $t_slug    = sanitize_title( (string) $tourn_name );
         $target_id = (string) $reg_id;
 
-        if ( $t_slug !== '' && $target_id !== '' ) {
-            delete_option( 'sywat_t_' . $t_slug . '_' . $target_id );
+        if ( $target_id !== '' ) {
+            if ( function_exists( 'sywat_reg_store_delete_record' ) ) {
+                sywat_reg_store_delete_record( $target_id );
+            } elseif ( $t_slug !== '' ) {
+                delete_option( 'sywat_t_' . $t_slug . '_' . $target_id );
 
-            $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-            if ( is_array( $master_regs ) && isset( $master_regs[ $target_id ] ) ) {
-                unset( $master_regs[ $target_id ] );
-                update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
+                $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
+                if ( is_array( $master_regs ) && isset( $master_regs[ $target_id ] ) ) {
+                    unset( $master_regs[ $target_id ] );
+                    update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
+                }
             }
-        }
 
-        $legacy_global = get_option( 'sywat_registrations', false );
-        if ( is_array( $legacy_global ) ) {
-            $filtered_global = array_values( array_filter( $legacy_global, function( $item ) use ( $target_id ) {
-                return ! ( is_array( $item ) && isset( $item['id'] ) && (string) $item['id'] === $target_id );
-            } ) );
-            update_option( 'sywat_registrations', $filtered_global, false );
+            $legacy_global = get_option( 'sywat_registrations', false );
+            if ( is_array( $legacy_global ) ) {
+                $filtered_global = array_values( array_filter( $legacy_global, function( $item ) use ( $target_id ) {
+                    return ! ( is_array( $item ) && isset( $item['id'] ) && (string) $item['id'] === $target_id );
+                } ) );
+                update_option( 'sywat_registrations', $filtered_global, false );
+            }
         }
 
         if ( is_array( $registrations ) ) {
@@ -174,20 +178,31 @@ if ( ! function_exists( 'sywat_handle_save_edit' ) ) {
 
         $t_slug  = sanitize_title( $tourn_name );
         $opt_key = 'sywat_t_' . $t_slug . '_' . $reg_id;
-        $reg     = get_option( $opt_key, null );
+        $reg     = function_exists( 'sywat_reg_store_get_record' ) ? sywat_reg_store_get_record( $reg_id ) : null;
+        if ( ! is_array( $reg ) ) {
+            $reg = get_option( $opt_key, null );
+        }
 
         // Build tournament-scoped registration list once so downstream checks never iterate 25,000+ historical rows
         $tourn_registrations = array();
-        if ( is_array( $registrations ) ) {
+        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+            $tourn_registrations = sywat_reg_store_get_tournament_records( $tourn_name, array( 'exclude_historical' => true ) );
+        } elseif ( is_array( $registrations ) ) {
             foreach ( $registrations as $candidate ) {
                 if ( ! is_array( $candidate ) || ! isset( $candidate['tournament'] ) ) {
                     continue;
                 }
                 if ( strcasecmp( trim( (string) $candidate['tournament'] ), $tourn_name ) === 0 ) {
                     $tourn_registrations[] = $candidate;
-                    if ( ! is_array( $reg ) && isset( $candidate['id'] ) && (string) $candidate['id'] === $reg_id ) {
-                        $reg = $candidate;
-                    }
+                }
+            }
+        }
+
+        if ( ! is_array( $reg ) && is_array( $registrations ) ) {
+            foreach ( $registrations as $candidate ) {
+                if ( is_array( $candidate ) && isset( $candidate['id'] ) && (string) $candidate['id'] === $reg_id ) {
+                    $reg = $candidate;
+                    break;
                 }
             }
         }
@@ -498,7 +513,10 @@ if ( ! function_exists( 'sywat_handle_delete_shooter' ) ) {
         }
 
         $t_slug     = sanitize_title( $tourn_name );
-        $target_reg = get_option( 'sywat_t_' . $t_slug . '_' . $reg_id, null );
+        $target_reg = function_exists( 'sywat_reg_store_get_record' ) ? sywat_reg_store_get_record( $reg_id ) : null;
+        if ( ! is_array( $target_reg ) ) {
+            $target_reg = get_option( 'sywat_t_' . $t_slug . '_' . $reg_id, null );
+        }
 
         if ( ! is_array( $target_reg ) && is_array( $registrations ) ) {
             foreach ( $registrations as $candidate ) {
@@ -528,8 +546,8 @@ if ( ! function_exists( 'sywat_handle_delete_shooter' ) ) {
 }
 
 /**
- * Action Handler: Clear All Active Shooters from a Shooting Line while preserving
- * waitlisted records so desk operators can promote from the waitlist queue.
+ * Action Handler: Clear All Active Shooters from a Shooting Line via set-based batch deletion
+ * while preserving waitlisted records so desk operators can promote from the waitlist queue.
  *
  * @param array $tournaments   Master tournaments array.
  * @param array $registrations Reference to registrations array.
@@ -557,9 +575,13 @@ if ( ! function_exists( 'sywat_handle_purge_line' ) ) {
             ? ( function_exists( 'sywat_roster_format_line_display' ) ? sywat_roster_format_line_display( $t_lines[ $target_line_idx ], $target_line_idx ) : 'Selected Line' )
             : 'Selected Line';
 
+        $source_regs = function_exists( 'sywat_reg_store_get_tournament_records' )
+            ? sywat_reg_store_get_tournament_records( $tourn_name, array( 'exclude_historical' => true ) )
+            : $registrations;
+
         $ids_to_purge = array();
-        if ( is_array( $registrations ) ) {
-            foreach ( $registrations as $reg ) {
+        if ( is_array( $source_regs ) ) {
+            foreach ( $source_regs as $reg ) {
                 if ( ! is_array( $reg ) || ! isset( $reg['id'], $reg['tournament'] ) ) {
                     continue;
                 }
@@ -579,10 +601,21 @@ if ( ! function_exists( 'sywat_handle_purge_line' ) ) {
             }
         }
 
-        $purged_count = 0;
-        foreach ( $ids_to_purge as $purge_id ) {
-            sywat_roster_delete_record_storage( $tourn_name, $purge_id, $registrations );
-            $purged_count++;
+        $purged_count = count( $ids_to_purge );
+        if ( $purged_count > 0 ) {
+            if ( function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
+                sywat_reg_store_delete_records_batch( $ids_to_purge );
+                if ( is_array( $registrations ) ) {
+                    $purge_lookup  = array_flip( $ids_to_purge );
+                    $registrations = array_values( array_filter( $registrations, function( $item ) use ( $purge_lookup ) {
+                        return ! ( is_array( $item ) && isset( $item['id'] ) && isset( $purge_lookup[ (string) $item['id'] ] ) );
+                    } ) );
+                }
+            } else {
+                foreach ( $ids_to_purge as $purge_id ) {
+                    sywat_roster_delete_record_storage( $tourn_name, $purge_id, $registrations );
+                }
+            }
         }
 
         return '<div id="sywat-notice" class="sywat-alert sywat-alert-success">Cleared <strong>' . intval( $purged_count ) . '</strong> active archer(s) from <strong>' . esc_html( $line_label ) . '</strong>.</div>';

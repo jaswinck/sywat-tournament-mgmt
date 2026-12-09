@@ -1,11 +1,11 @@
 <?php
 /**
- * Sub-Module: Waitlist Fee Calculation, Household Family Cap Reconciler & Persistence Helpers
+ * Sub-Module: Waitlist Fee Calculation, Household Balance & Family Label Helpers
  * Path: includes/waitlist/waitlist-helpers.php
- * Description: Pure business-rule helpers for database-driven Youth/Adult/Pro/Promo rate evaluation, dynamic Household Family Cap reconciliation, household-wide balance resolution, and atomic multi-store registration persistence.
- * Compliance: Pure helper layer — zero HTML echo, zero POST handling, zero script/style output, omitted closing PHP tag.
+ * Description: Pure business-rule helpers for database-driven Youth/Adult/Pro/Promo rate evaluation, dynamic Household Family Cap reconciliation delegation, household-wide balance resolution, and line-scoped family label formatting.
+ * Compliance: Pure helper layer — zero $wpdb queries, zero get_option()/update_option() calls, zero HTML echo, zero POST handling, zero script/style output, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.1.0
+ * Version: 7.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -262,79 +262,6 @@ if ( ! function_exists( 'sywat_get_household_balance_info' ) ) {
             'is_family_capped' => $is_family_capped,
             'cap_amount'       => round( $effective_cap, 2 ),
         );
-    }
-}
-
-/**
- * Atomically persist a registration record across individual option storage,
- * tournament-scoped registration cache, legacy global cache (if present),
- * and the in-memory $registrations array reference.
- *
- * @param array $reg           Registration record array (must contain 'id' and 'tournament').
- * @param array $registrations In-memory registrations list passed by reference.
- * @return bool                True on successful persistence, false if missing required keys.
- */
-if ( ! function_exists( 'sywat_waitlist_persist_record' ) ) {
-    function sywat_waitlist_persist_record( $reg, &$registrations ) {
-        if ( ! is_array( $reg ) || empty( $reg['id'] ) || empty( $reg['tournament'] ) ) {
-            return false;
-        }
-
-        $reg_id = (string) $reg['id'];
-        $t_slug = sanitize_title( (string) $reg['tournament'] );
-
-        if ( empty( $t_slug ) ) {
-            return false;
-        }
-
-        // 1. Primary per-record option store
-        update_option( 'sywat_t_' . $t_slug . '_' . $reg_id, $reg, false );
-
-        // 2. Tournament-scoped master map
-        $master_regs = get_option( 'sywat_registrations_' . $t_slug, array() );
-        if ( ! is_array( $master_regs ) ) {
-            $master_regs = array();
-        }
-        $master_regs[ $reg_id ] = $reg;
-        update_option( 'sywat_registrations_' . $t_slug, $master_regs, false );
-
-        // 3. In-memory reference sync
-        if ( is_array( $registrations ) ) {
-            $found = false;
-            foreach ( $registrations as &$existing ) {
-                if ( is_array( $existing ) && isset( $existing['id'] ) && (string) $existing['id'] === $reg_id ) {
-                    $existing = $reg;
-                    $found    = true;
-                    break;
-                }
-            }
-            unset( $existing );
-
-            if ( ! $found ) {
-                $registrations[] = $reg;
-            }
-        }
-
-        // 4. Legacy global cache sync (only if option exists, without overwriting other tournaments)
-        $legacy_global = get_option( 'sywat_registrations', false );
-        if ( is_array( $legacy_global ) ) {
-            $global_updated = false;
-            foreach ( $legacy_global as &$g_reg ) {
-                if ( is_array( $g_reg ) && isset( $g_reg['id'] ) && (string) $g_reg['id'] === $reg_id ) {
-                    $g_reg          = $reg;
-                    $global_updated = true;
-                    break;
-                }
-            }
-            unset( $g_reg );
-
-            if ( ! $global_updated ) {
-                $legacy_global[] = $reg;
-            }
-            update_option( 'sywat_registrations', $legacy_global, false );
-        }
-
-        return true;
     }
 }
 

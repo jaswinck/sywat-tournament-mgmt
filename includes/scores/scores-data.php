@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Scores Engine Data Access & Metric Engine
  * Path: includes/scores/scores-data.php
- * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities, filters tournaments to active-season and non-historical events (excluding archived historical_import records), executes indexed single-tournament wp_options queries with explicit object-cache invalidation on sywat_scores_{slug} prior to reading, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters.
- * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, indexed single-tournament option queries, omitted closing PHP tag.
+ * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities via the Roles Manager (including view_all_shops, lock_unlock_lines, and export_scores_csv), applies canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, filters tournaments to active-season and non-historical events (excluding archived historical_import records), queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), derives the tournament scores map in memory without redundant queries, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters (with retired Volunteer Hub lookups removed).
+ * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.1.1
+ * Version: 1.3.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,6 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * @return array{
  *     can_edit: bool,
  *     is_admin: bool,
+ *     can_lock_lines: bool,
+ *     can_export_scores: bool,
  *     can_manage_tournaments: bool,
  *     can_register_shooters: bool,
  *     can_access_desk: bool,
@@ -32,43 +34,46 @@ if ( ! defined( 'ABSPATH' ) ) {
  *     active_t_slug: string,
  *     locks_key: string,
  *     locked_lines: array,
- *     current_view_locked: bool,
- *     is_hub_enabled: bool
+ *     current_view_locked: bool
  * }
  */
 if ( ! function_exists( 'sywat_scores_get_context' ) ) {
     function sywat_scores_get_context() {
-        $user       = wp_get_current_user();
-        $user_roles = is_object( $user ) && isset( $user->roles ) ? (array) $user->roles : array();
+        $user = wp_get_current_user();
 
         $can_edit = function_exists( 'sywat_can_edit_scores' )
             ? sywat_can_edit_scores()
-            : ( is_user_logged_in() && (bool) array_intersect(
-                array(
-                    'administrator',
-                    'management',
-                    'non-shooting-member',
-                    'staff_shooter',
-                    'sywat_shop_manager',
-                    'sywat_shop_user',
-                    'tfaa_tournament_director',
-                    'tfaa_president',
-                    'tfaa_webmaster',
-                    'tfaa_admin',
-                    'tfaa_field_governor',
-                ),
-                $user_roles
-            ) );
+            : current_user_can( 'administrator' );
 
-        $admin_roles            = array( 'administrator', 'management', 'tfaa_webmaster', 'tfaa_admin', 'tfaa_president', 'tfaa_tournament_director', 'tfaa_field_governor', 'sywat_shop_manager' );
-        $is_admin               = is_user_logged_in() && (bool) array_intersect( $admin_roles, $user_roles );
+        // Statewide multi-shop visibility controlled via Roles Manager (view_all_shops)
+        $is_admin = function_exists( 'sywat_can_view_all_shops' )
+            ? sywat_can_view_all_shops()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
+
+        $can_lock_lines = function_exists( 'sywat_can_lock_lines' )
+            ? sywat_can_lock_lines()
+            : $is_admin;
+
+        $can_export_scores = function_exists( 'sywat_can_export_scores' )
+            ? sywat_can_export_scores()
+            : $is_admin;
+
         $can_manage_tournaments = function_exists( 'sywat_can_manage_tournaments' ) && sywat_can_manage_tournaments();
         $can_register_shooters  = function_exists( 'sywat_can_register_shooters' )
             ? sywat_can_register_shooters()
             : ( function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk() );
         $can_access_desk        = function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk();
         $can_manage_seasons     = function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons();
-        $user_shop_id           = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : 'shop_ccr';
+
+        $all_shops = function_exists( 'sywat_get_shops' ) ? sywat_get_shops() : array();
+        if ( ! is_array( $all_shops ) ) {
+            $all_shops = array();
+        }
+
+        $user_shop_id = function_exists( 'sywat_get_current_user_shop_id' ) ? sywat_get_current_user_shop_id() : '';
+        if ( $user_shop_id !== '' && function_exists( 'sywat_resolve_canonical_shop_id' ) ) {
+            $user_shop_id = sywat_resolve_canonical_shop_id( $user_shop_id, $all_shops );
+        }
 
         $selected_tournament = isset( $_POST['selected_tournament'] )
             ? sanitize_text_field( wp_unslash( $_POST['selected_tournament'] ) )
@@ -113,8 +118,10 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
                 continue;
             }
 
-            $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-            if ( ! $is_admin && $t_shop !== $user_shop_id ) {
+            $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+            if ( ! $is_admin && ( $user_shop_id === '' || $t_shop !== $user_shop_id ) ) {
                 continue;
             }
 
@@ -138,8 +145,10 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
                 if ( is_array( $t_data ) && ! empty( $t_data['historical_import'] ) ) {
                     continue;
                 }
-                $t_shop = function_exists( 'sywat_get_tournament_shop_id' ) ? sywat_get_tournament_shop_id( $t_data ) : 'shop_ccr';
-                if ( $is_admin || $t_shop === $user_shop_id ) {
+                $t_shop = function_exists( 'sywat_get_tournament_shop_id' )
+                    ? sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops )
+                    : ( is_array( $t_data ) && ! empty( $t_data['shop_id'] ) ? trim( (string) $t_data['shop_id'] ) : '' );
+                if ( $is_admin || ( $user_shop_id !== '' && $t_shop === $user_shop_id ) ) {
                     $raw_tournaments[ $t_name ] = function_exists( 'sywat_get_tournament_lines' ) ? sywat_get_tournament_lines( $t_data ) : $t_data;
                 }
             }
@@ -209,15 +218,11 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
         }
         $current_view_locked = ( $selected_line_idx !== 'all' && ! empty( $locked_lines[ $selected_line_idx ] ) );
 
-        $active_hubs = get_option( 'sywat_active_tournaments', array() );
-        if ( ! is_array( $active_hubs ) ) {
-            $active_hubs = array();
-        }
-        $is_hub_enabled = in_array( $selected_tournament, $active_hubs, true );
-
         return array(
             'can_edit'               => $can_edit,
             'is_admin'               => $is_admin,
+            'can_lock_lines'         => $can_lock_lines,
+            'can_export_scores'      => $can_export_scores,
             'can_manage_tournaments' => $can_manage_tournaments,
             'can_register_shooters'  => $can_register_shooters,
             'can_access_desk'        => $can_access_desk,
@@ -232,21 +237,21 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
             'locks_key'              => $locks_key,
             'locked_lines'           => $locked_lines,
             'current_view_locked'    => $current_view_locked,
-            'is_hub_enabled'         => $is_hub_enabled,
         );
     }
 }
 
 /**
  * Queries checked-in archer records and master score map for the active tournament
- * using an indexed single-tournament option prefix, resolves each archer's canonical
- * line index across all lines for zero-reload client-side line filtering, and computes
- * O(R) line score completion metrics across all configured shooting lines.
+ * using the indexed {$wpdb->prefix}sywat_registrations InnoDB store strictly for the
+ * verified scoped tournament, resolves each archer's canonical line index across all
+ * lines for zero-reload client-side line filtering, and computes O(R) line score completion metrics.
  *
- * @param string $selected_tournament Active tournament name.
+ * @param string $selected_tournament Active tournament name (already shop-scoped by sywat_scores_get_context).
  * @param string $selected_line_idx   Active shooting line index or 'all'.
  * @param array  $lines               Configured shooting lines for the active tournament.
  * @param array  $locked_lines        Map of locked line indices.
+ * @param string $shop_id             Optional shop_id retained for backward-compatible signature.
  * @return array{
  *     scores_map: array,
  *     tourn_registrations: array,
@@ -254,35 +259,60 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
  * }
  */
 if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
-    function sywat_scores_get_records_and_tracker( $selected_tournament, $selected_line_idx, $lines, $locked_lines ) {
+    function sywat_scores_get_records_and_tracker( $selected_tournament, $selected_line_idx, $lines, $locked_lines, $shop_id = '' ) {
         global $wpdb;
 
         $active_t_slug = sanitize_title( $selected_tournament );
         $registrations = array();
+        $scores_map    = array();
 
         if ( $active_t_slug !== '' ) {
-            $results = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
-                    $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
-                )
-            );
+            if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
+                $registrations = sywat_reg_store_get_tournament_records(
+                    $selected_tournament,
+                    array(
+                        'exclude_historical' => true,
+                    )
+                );
 
-            if ( is_array( $results ) ) {
-                foreach ( $results as $row ) {
-                    $reg_data = maybe_unserialize( $row->option_value );
-                    if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
-                        $registrations[] = $reg_data;
+                // Build scores map directly from hydrated InnoDB rows in O(R) memory (zero redundant SQL)
+                foreach ( $registrations as $reg_row ) {
+                    if ( ! is_array( $reg_row ) || empty( $reg_row['id'] ) ) {
+                        continue;
+                    }
+                    $r_score = isset( $reg_row['score'] ) ? intval( $reg_row['score'] ) : 0;
+                    $r_xs    = isset( $reg_row['x_count'] ) ? intval( $reg_row['x_count'] ) : 0;
+                    $r_inc   = ! empty( $reg_row['is_inc'] ) ? 1 : 0;
+                    if ( $r_score > 0 || $r_xs > 0 || $r_inc > 0 ) {
+                        $scores_map[ (string) $reg_row['id'] ] = array(
+                            'score'    => $r_score,
+                            'xs'       => $r_xs,
+                            'is_inc'   => $r_inc,
+                            'saved_at' => isset( $reg_row['updated_at'] ) ? (string) $reg_row['updated_at'] : '',
+                        );
                     }
                 }
+            } else {
+                $results = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT option_value FROM {$wpdb->options} WHERE option_name LIKE %s",
+                        $wpdb->esc_like( 'sywat_t_' . $active_t_slug . '_' ) . '%'
+                    )
+                );
+                if ( is_array( $results ) ) {
+                    foreach ( $results as $row ) {
+                        $reg_data = maybe_unserialize( $row->option_value );
+                        if ( is_array( $reg_data ) && isset( $reg_data['id'] ) ) {
+                            $registrations[] = $reg_data;
+                        }
+                    }
+                }
+                wp_cache_delete( 'sywat_scores_' . $active_t_slug, 'options' );
+                $fallback_scores = get_option( 'sywat_scores_' . $active_t_slug, array() );
+                if ( is_array( $fallback_scores ) ) {
+                    $scores_map = $fallback_scores;
+                }
             }
-
-            wp_cache_delete( 'sywat_scores_' . $active_t_slug, 'options' );
-        }
-
-        $scores_map = get_option( 'sywat_scores_' . $active_t_slug, array() );
-        if ( ! is_array( $scores_map ) ) {
-            $scores_map = array();
         }
 
         // Pre-index line metadata and counters in a single O(R) pass
@@ -293,11 +323,9 @@ if ( ! function_exists( 'sywat_scores_get_records_and_tracker' ) ) {
 
         if ( ! empty( $lines ) && is_array( $lines ) ) {
             foreach ( $lines as $idx => $line ) {
-                $idx_str    = (string) $idx;
-                $raw_title  = ( is_array( $line ) && ! empty( $line['name'] ) )
-                    ? (string) $line['name']
-                    : trim( ( is_array( $line ) && isset( $line['day'] ) ? $line['day'] : '' ) . ' ' . ( is_array( $line ) && isset( $line['time'] ) ? $line['time'] : '' ) );
-                $weight     = 50;
+                $idx_str   = (string) $idx;
+                $raw_title = ( is_array( $line ) && ! empty( $line['name'] ) ) ? (string) $line['name'] : trim( ( is_array( $line ) && isset( $line['day'] ) ? $line['day'] : '' ) . ' ' . ( is_array( $line ) && isset( $line['time'] ) ? $line['time'] : '' ) );
+                $weight    = 50;
 
                 if ( stripos( $raw_title, 'Sat' ) !== false ) {
                     if ( stripos( $raw_title, '10' ) !== false ) {

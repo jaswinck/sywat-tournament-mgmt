@@ -4,7 +4,7 @@
  * Description: Namespaced vanilla JS module managing #sywat_waitlist_modal lifecycle, line filter navigation, live search filtering, family/member checkbox synchronization, top-bar Move Selected validation, single-prompt confirmations, and double-submit protection.
  * Compliance: Zero jQuery, zero inline style.* mutations, delegated event listeners, guarded DOM initialization.
  * Author: SYWAT Archery
- * Version: 2.0.0
+ * Version: 2.0.1
  */
 
 (function() {
@@ -326,22 +326,6 @@
 
         if (event.target.closest('[data-sywat-action="waitlist-clear-selection"]')) {
             setAllVisibleSelection(false);
-        }
-    });
-
-    // Delegated Keydown Listener: Escape closes active Waitlist Modal; Enter inside modal search does not submit
-    document.addEventListener('keydown', function(event) {
-        if (event.key === 'Escape') {
-            const modal = document.getElementById('sywat_waitlist_modal');
-            if (modal && modal.classList.contains('active')) {
-                event.preventDefault();
-                closeWaitlistModal(modal.getAttribute('data-sywat-close-url') || '');
-            }
-            return;
-        }
-
-        if (event.key === 'Enter' && event.target && event.target.id === 'sywat_waitlist_search_input') {
-            event.preventDefault();
         }
     });
 
