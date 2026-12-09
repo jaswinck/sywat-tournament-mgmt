@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Tournament Data Access, Calculation & Scraping Engines
  * Path: includes/tournaments/tournament-data.php
- * Description: Provides season/tournament retrieval (with automatic default active-season recovery if sywat_seasons_list was saved without an active season), normalized season slug/title filtering and canonical 4-tier shop-ID resolution in sywat_get_master_portal_data() (excluding historical_import archives, preventing unassigned shop cross-tenant leakage, auto-selecting a Shop Manager's most recent populated season on initial load when the active season has zero events for their shop, and querying registrations strictly for scoped tournaments), TFAA schedule scraping, deterministic chronological/shop event sorting, and set-based chronological re-sequencing (with retired Volunteer Hub sywat_active_tournaments reads and writes removed).
+ * Description: Provides season/tournament retrieval (with automatic default active-season recovery if sywat_seasons_list was saved without an active season), normalized season slug/title filtering and canonical 4-tier shop-ID resolution in sywat_get_master_portal_data() (excluding historical_import archives, preventing unassigned shop cross-tenant leakage, auto-selecting a Shop Manager's most recent populated season on initial load when the active season has zero events for their shop, and querying registrations strictly for scoped tournaments), TFAA schedule scraping, deterministic chronological/shop event sorting, set-based chronological re-sequencing (with retired Volunteer Hub sywat_active_tournaments reads and writes removed), and schedule-import preview transient reads/clears (sywat_tournaments_get_pending_schedule_import / sywat_tournaments_clear_pending_schedule_import).
  * Compliance: Pure data layer — zero HTML output at include time, O(N) hoisted sorting via shared helper, indexed shop/tournament-scoped InnoDB queries, set-based tournament rename SQL, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.4.0
+ * Version: 8.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -1076,5 +1076,37 @@ if ( ! function_exists( 'sywat_get_master_portal_data' ) ) {
             'filter_shops'       => $filter_shops,
             'tfaa_count'         => $tfaa_count,
         );
+    }
+}
+
+/**
+ * Retrieve the pending bulk schedule import preview transient for a user.
+ *
+ * @param int $user_id Optional WordPress user ID (0 defaults to current logged-in user).
+ * @return array|false Cached schedule import preview payload, or false when none is active.
+ */
+if ( ! function_exists( 'sywat_tournaments_get_pending_schedule_import' ) ) {
+    function sywat_tournaments_get_pending_schedule_import( $user_id = 0 ) {
+        $uid = ( intval( $user_id ) > 0 ) ? intval( $user_id ) : get_current_user_id();
+        if ( $uid <= 0 ) {
+            return false;
+        }
+        return get_transient( 'sywat_pending_schedule_import_' . $uid );
+    }
+}
+
+/**
+ * Clear the pending bulk schedule import preview transient for a user.
+ *
+ * @param int $user_id Optional WordPress user ID (0 defaults to current logged-in user).
+ * @return bool        True if transient was deleted, false otherwise.
+ */
+if ( ! function_exists( 'sywat_tournaments_clear_pending_schedule_import' ) ) {
+    function sywat_tournaments_clear_pending_schedule_import( $user_id = 0 ) {
+        $uid = ( intval( $user_id ) > 0 ) ? intval( $user_id ) : get_current_user_id();
+        if ( $uid <= 0 ) {
+            return false;
+        }
+        return (bool) delete_transient( 'sywat_pending_schedule_import_' . $uid );
     }
 }
