@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Action Handlers & POST Request Router for Tournaments and Seasons
  * Path: includes/tournaments/tournament-actions.php
- * Description: Handles tournament/season POST actions with granular server-side sywat_can_create_import_tournaments() enforcement on creating new tournaments, bulk schedule imports, and deleting tournaments (while allowing Shop Managers to edit their own existing events), with the retired Volunteer Hub toggle/reset actions and sywat_active_tournaments option writes removed, persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with set-based InnoDB registration/lock index remapping, preserves tournament keys/metadata during capacity edits, uses canonical 4-tier shop-ID resolution across overlap checks and re-sequencing, removes cross-shop global sywat_current_tournament / sywat_line_config overwrites, and safely migrates or purges registrations via set-based InnoDB store helpers.
+ * Description: Handles tournament/season POST actions with granular server-side sywat_can_create_import_tournaments() enforcement on creating new tournaments, bulk schedule imports, cancelling schedule import previews (cancel_schedule_import via data-layer transient helpers), and deleting tournaments (while allowing Shop Managers to edit their own existing events), with the retired Volunteer Hub toggle/reset actions and sywat_active_tournaments option writes removed, persists season and tournament pricing/round profiles, public online registration On/Off & lead-time overrides (inheriting host shop defaults), external registration links, and promoter flags, excludes historical_import archives from weekend bulk sync/push operations, ensures global_push_standings publishes only tournaments with recorded scores while keeping upcoming/unscored tournaments unpublished, restricts single-event toggle_publish_standings strictly to unpublishing/hiding (enforcing global Push Weekend Standings for publishing), avoids redundant remote TFAA scrapes during capacity/metadata-only edits, sorts shooting lines chronologically on save with set-based InnoDB registration/lock index remapping, preserves tournament keys/metadata during capacity edits, uses canonical 4-tier shop-ID resolution across overlap checks and re-sequencing, removes cross-shop global sywat_current_tournament / sywat_line_config overwrites, and safely migrates or purges registrations via set-based InnoDB store helpers.
  * Compliance: Pure action layer — zero HTML echo at include time, zero cross-shop global option writes, set-based InnoDB rename/batch/delete delegation, autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.22.0
+ * Version: 7.22.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -247,6 +247,27 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             $notice = '<div id="sywat-notice" class="sywat-alert sywat-alert-info">🔍 <strong>Schedule Preview Generated:</strong> Found ' . $valid_cnt . ' valid tournament(s) and ' . $rejected_cnt . ' rejected/prohibited row(s). Please review the preview modal below to confirm creation.</div>';
         }
 
+        // Action: Cancel Bulk Schedule Import Preview
+        if ( $action === 'cancel_schedule_import' ) {
+            if ( ! $can_create_import_tournaments ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to manage bulk schedule imports.</div>';
+            }
+
+            if ( isset( $_POST['sywat_cancel_schedule_nonce'] ) ) {
+                check_admin_referer( 'sywat_cancel_schedule_nonce', 'sywat_cancel_schedule_nonce' );
+            } elseif ( isset( $_POST['sywat_confirm_schedule_nonce'] ) ) {
+                check_admin_referer( 'sywat_confirm_schedule_nonce', 'sywat_confirm_schedule_nonce' );
+            }
+
+            if ( function_exists( 'sywat_tournaments_clear_pending_schedule_import' ) ) {
+                sywat_tournaments_clear_pending_schedule_import();
+            } else {
+                delete_transient( 'sywat_pending_schedule_import_' . get_current_user_id() );
+            }
+
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-info">Schedule import preview cancelled. No tournaments were created.</div>';
+        }
+
         // Action: Confirm & Execute Bulk Schedule Creation
         if ( $action === 'confirm_schedule_import' ) {
             if ( ! $can_create_import_tournaments ) {
@@ -255,8 +276,9 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
 
             check_admin_referer( 'sywat_confirm_schedule_nonce', 'sywat_confirm_schedule_nonce' );
 
-            $transient_key = 'sywat_pending_schedule_import_' . get_current_user_id();
-            $processed     = get_transient( $transient_key );
+            $processed = function_exists( 'sywat_tournaments_get_pending_schedule_import' )
+                ? sywat_tournaments_get_pending_schedule_import()
+                : get_transient( 'sywat_pending_schedule_import_' . get_current_user_id() );
 
             if ( ! $processed || empty( $processed['valid_tournaments'] ) ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import session expired or no valid tournaments found. Please try uploading the file again.</div>';
@@ -333,7 +355,12 @@ if ( ! function_exists( 'sywat_handle_tournament_post_actions' ) ) {
             }
 
             update_option( 'sywat_tournaments_list', $tournaments, false );
-            delete_transient( $transient_key );
+
+            if ( function_exists( 'sywat_tournaments_clear_pending_schedule_import' ) ) {
+                sywat_tournaments_clear_pending_schedule_import();
+            } else {
+                delete_transient( 'sywat_pending_schedule_import_' . get_current_user_id() );
+            }
 
             // Re-sequence all host shops affected by bulk import
             if ( function_exists( 'sywat_resequence_shop_tournaments' ) ) {
