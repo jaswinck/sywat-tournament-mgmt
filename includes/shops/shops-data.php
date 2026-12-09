@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Shop & Club Runtime Data Access & User-Shop Scoping Engine
  * Path: includes/shops/shops-data.php
- * Description: Pure runtime data layer managing the sywat_shops_list directory option (with static per-request caching and explicit autoload = false writes) and resolving canonical user-to-shop assignments without cross-shop 'shop_ccr' leakage for Shop Managers or Shop Users.
- * Compliance: Pure data layer — zero HTML echo, zero pure formatting helpers, zero dbDelta() install routines, zero DB/meta calls inside rendering loops, autoload = false on option writes, omitted closing PHP tag.
+ * Description: Pure runtime data layer managing the sywat_shops_list directory option (with static per-request caching, object-cache invalidation, and explicit autoload = false writes), resolving canonical user-to-shop assignments without cross-shop 'shop_ccr' leakage for Shop Managers or Shop Users, bulk-fetching staff-to-shop assignments in a single set-based usermeta query (zero N+1 loops), and retrieving shop import preview transients.
+ * Compliance: Pure data layer — zero HTML echo, zero pure formatting helpers, zero dbDelta() install routines, zero DB/meta calls inside rendering loops, explicit autoload = false on option writes, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -46,6 +46,7 @@ if ( ! function_exists( 'sywat_ensure_default_shop_exists' ) ) {
                 ),
             );
             update_option( 'sywat_shops_list', $shops, false );
+            wp_cache_delete( 'sywat_shops_list', 'options' );
             sywat_get_shops( true );
         }
     }
@@ -98,8 +99,8 @@ if ( ! function_exists( 'sywat_get_all_shops' ) ) {
 }
 
 /**
- * Persist the master shops directory sorted alphabetically with explicit autoload = false
- * and refresh the per-request static cache.
+ * Persist the master shops directory sorted alphabetically with explicit autoload = false,
+ * invalidate option object caches, and refresh the per-request static cache.
  *
  * @param array $shops Associative array of shop records keyed by shop_id.
  * @return bool        True if option value changed and was updated, false otherwise.
@@ -119,6 +120,7 @@ if ( ! function_exists( 'sywat_save_shops_list' ) ) {
         }
 
         $updated = update_option( 'sywat_shops_list', $shops, false );
+        wp_cache_delete( 'sywat_shops_list', 'options' );
         sywat_get_shops( true );
         return $updated;
     }
@@ -240,5 +242,109 @@ if ( ! function_exists( 'sywat_get_current_user_shop_id' ) ) {
         }
 
         return '';
+    }
+}
+
+/**
+ * Bulk-fetch all eligible shop staff users (sywat_shop_manager, sywat_shop_user) and their canonical
+ * sywat_shop_id assignments in a single set-based SQL usermeta query (zero N+1 get_user_meta loops).
+ *
+ * @param array $all_shops Optional pre-fetched shops directory map for canonical shop_id resolution.
+ * @return array{
+ *     users: WP_User[],
+ *     user_shop_map: array<int, string>,
+ *     counts_by_shop: array<string, int>
+ * }
+ */
+if ( ! function_exists( 'sywat_shops_get_staff_directory_data' ) ) {
+    function sywat_shops_get_staff_directory_data( $all_shops = array() ) {
+        global $wpdb;
+
+        $shops = ( ! empty( $all_shops ) && is_array( $all_shops ) ) ? $all_shops : sywat_get_shops();
+        $users = get_users(
+            array(
+                'role__in' => array( 'sywat_shop_manager', 'sywat_shop_user' ),
+                'orderby'  => 'display_name',
+            )
+        );
+
+        $user_shop_map  = array();
+        $counts_by_shop = array();
+
+        if ( empty( $users ) || ! is_array( $users ) ) {
+            return array(
+                'users'          => array(),
+                'user_shop_map'  => $user_shop_map,
+                'counts_by_shop' => $counts_by_shop,
+            );
+        }
+
+        $user_ids = array();
+        foreach ( $users as $u ) {
+            if ( isset( $u->ID ) && intval( $u->ID ) > 0 ) {
+                $uid                   = intval( $u->ID );
+                $user_ids[]            = $uid;
+                $user_shop_map[ $uid ] = '';
+            }
+        }
+
+        if ( ! empty( $user_ids ) ) {
+            $has_resolver = function_exists( 'sywat_resolve_canonical_shop_id' );
+
+            foreach ( array_chunk( $user_ids, 250 ) as $id_chunk ) {
+                $placeholders = implode( ', ', array_fill( 0, count( $id_chunk ), '%d' ) );
+                $params       = array_merge( array( 'sywat_shop_id' ), $id_chunk );
+                $rows         = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = %s AND user_id IN ({$placeholders})",
+                        $params
+                    )
+                );
+
+                if ( is_array( $rows ) ) {
+                    foreach ( $rows as $row ) {
+                        $uid     = isset( $row->user_id ) ? intval( $row->user_id ) : 0;
+                        $raw_val = isset( $row->meta_value ) ? trim( (string) $row->meta_value ) : '';
+                        if ( $uid <= 0 || $raw_val === '' ) {
+                            continue;
+                        }
+
+                        $canonical_shop        = $has_resolver
+                            ? sywat_resolve_canonical_shop_id( $raw_val, $shops )
+                            : $raw_val;
+                        $user_shop_map[ $uid ] = $canonical_shop;
+
+                        if ( $canonical_shop !== '' ) {
+                            if ( ! isset( $counts_by_shop[ $canonical_shop ] ) ) {
+                                $counts_by_shop[ $canonical_shop ] = 0;
+                            }
+                            $counts_by_shop[ $canonical_shop ]++;
+                        }
+                    }
+                }
+            }
+        }
+
+        return array(
+            'users'          => $users,
+            'user_shop_map'  => $user_shop_map,
+            'counts_by_shop' => $counts_by_shop,
+        );
+    }
+}
+
+/**
+ * Retrieve the active 2-step shop import preview transient for a user.
+ *
+ * @param int $user_id Optional WordPress user ID (0 defaults to current logged-in user).
+ * @return array|false Cached import preview payload, or false when none is active.
+ */
+if ( ! function_exists( 'sywat_shops_get_import_preview' ) ) {
+    function sywat_shops_get_import_preview( $user_id = 0 ) {
+        $uid = ( intval( $user_id ) > 0 ) ? intval( $user_id ) : get_current_user_id();
+        if ( $uid <= 0 ) {
+            return false;
+        }
+        return get_transient( 'sywat_shop_import_preview_' . $uid );
     }
 }
