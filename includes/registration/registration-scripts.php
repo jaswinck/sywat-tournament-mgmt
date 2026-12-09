@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Registration Engine Client Scripts Enqueuer
  * Path: includes/registration/registration-scripts.php
- * Description: Enqueues registration portal client scripts and localizes the unified Member Directory + 18-Month TFAA shooter index, canonical given-name/nickname alias map, cached phone numbers, database-configured age divisions, active tournament pricing/round profiles, and O(1) First-Time/Lapsed Shooter promoter eligibility maps (skipping cross-tournament registration queries when promos are inactive and using indexed active-tournament lookups when active).
- * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, indexed active-tournament lookups, omitted closing PHP tag.
+ * Description: Enqueues registration portal client scripts with filemtime() / SYWAT_PLUGIN_VERSION cache-busting and localizes the unified Member Directory + 18-Month TFAA shooter index (cached in a 10-minute date-keyed transient to eliminate per-load rebuild overhead), canonical given-name/nickname alias map, cached phone numbers, database-configured age divisions, active tournament pricing/round profiles, and O(R) pre-indexed First-Time/Lapsed Shooter promoter eligibility maps (skipping cross-tournament registration queries when promos are inactive).
+ * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, O(R) pre-indexed promo eligibility (zero O(U x R) quadratic loops), date-keyed transient caching for unified shooter index, zero jQuery dependency, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.2.1
+ * Version: 7.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -50,7 +50,8 @@ if ( ! function_exists( 'sywat_registration_resolve_script_tournament' ) ) {
 /**
  * Build an O(1) client-side Promoter eligibility lookup map per offered round profile
  * for the active tournament so intake rows reflect $0.00 First-Time/Lapsed Shooter promos live.
- * Skips cross-tournament registration queries entirely when promos are inactive.
+ * Pre-indexes active registrations in a single O(R) pass by normalized archer name (eliminating
+ * O(U x R) rescans) and skips cross-tournament registration queries entirely when promos are inactive.
  *
  * @param string $tournament_name Active tournament name.
  * @param array  $t_profiles      Ordered map of pricing profiles offered by the tournament.
@@ -96,16 +97,21 @@ if ( ! function_exists( 'sywat_registration_build_promo_rules_payload' ) ) {
             }
         }
 
-        $registrations   = array();
         $candidate_names = array();
+        $regs_by_name    = array();
+
         if ( $any_prof_promo && function_exists( 'sywat_get_all_registrations' ) ) {
             $registrations = sywat_get_all_registrations( $all_t );
             if ( is_array( $registrations ) ) {
                 foreach ( $registrations as $reg ) {
                     if ( is_array( $reg ) && ! empty( $reg['name'] ) ) {
-                        $norm = strtolower( trim( (string) $reg['name'] ) );
+                        $trimmed_name = trim( (string) $reg['name'] );
+                        $norm         = strtolower( $trimmed_name );
                         if ( $norm !== '' ) {
-                            $candidate_names[ $norm ] = trim( (string) $reg['name'] );
+                            if ( ! isset( $candidate_names[ $norm ] ) ) {
+                                $candidate_names[ $norm ] = $trimmed_name;
+                            }
+                            $regs_by_name[ $norm ][] = $reg;
                         }
                     }
                 }
@@ -120,11 +126,12 @@ if ( ! function_exists( 'sywat_registration_build_promo_rules_payload' ) ) {
 
             if ( $is_active && function_exists( 'sywat_check_archer_promo_eligibility' ) ) {
                 foreach ( $candidate_names as $norm_name => $orig_name ) {
-                    $check = sywat_check_archer_promo_eligibility(
+                    $archer_regs = isset( $regs_by_name[ $norm_name ] ) ? $regs_by_name[ $norm_name ] : array();
+                    $check       = sywat_check_archer_promo_eligibility(
                         $orig_name,
                         $t_context,
                         $p_slug,
-                        $registrations
+                        $archer_regs
                     );
                     if ( empty( $check['eligible'] ) ) {
                         $ineligible_map[ $norm_name ] = isset( $check['reason'] ) ? $check['reason'] : 'ineligible';
@@ -145,8 +152,8 @@ if ( ! function_exists( 'sywat_registration_build_promo_rules_payload' ) ) {
 
 /**
  * Enqueues registration portal client scripts and localizes the unified Member Directory +
- * 18-month TFAA shooter index, given-name alias map, phone numbers, active age divisions,
- * tournament pricing profiles, and promo eligibility maps.
+ * 18-month TFAA shooter index (with short-lived date-keyed transient caching), given-name alias map,
+ * phone numbers, active age divisions, tournament pricing profiles, and promo eligibility maps.
  *
  * @param string $selected_tournament Optional active tournament name.
  * @return void
@@ -156,10 +163,22 @@ if ( ! function_exists( 'sywat_render_registration_scripts' ) ) {
         $tournament_name = sywat_registration_resolve_script_tournament( $selected_tournament );
         $phone_cache     = get_option( 'sywat_shooter_phones_cache', array() );
 
-        // Fetch unified Member Directory + 18-month TFAA rolling window historical shooters
-        $js_tfaa_data = function_exists( 'sywat_get_unified_js_shooter_index' )
-            ? sywat_get_unified_js_shooter_index()
-            : ( function_exists( 'sywat_get_historical_shooters' ) ? sywat_get_historical_shooters() : array() );
+        // Fetch unified Member Directory + 18-month TFAA rolling window historical shooters (10-min date-keyed transient)
+        $today_ymd     = function_exists( 'current_time' ) ? current_time( 'Y-m-d' ) : gmdate( 'Y-m-d' );
+        $idx_cache_key = 'sywat_reg_js_shooter_idx_' . $today_ymd;
+        $js_tfaa_data  = get_transient( $idx_cache_key );
+
+        if ( ! is_array( $js_tfaa_data ) ) {
+            $js_tfaa_data = function_exists( 'sywat_get_unified_js_shooter_index' )
+                ? sywat_get_unified_js_shooter_index()
+                : ( function_exists( 'sywat_get_historical_shooters' ) ? sywat_get_historical_shooters() : array() );
+
+            if ( ! is_array( $js_tfaa_data ) ) {
+                $js_tfaa_data = array();
+            }
+
+            set_transient( $idx_cache_key, $js_tfaa_data, 10 * MINUTE_IN_SECONDS );
+        }
 
         $given_name_aliases = function_exists( 'sywat_get_given_name_alias_map' )
             ? sywat_get_given_name_alias_map()
@@ -208,9 +227,13 @@ if ( ! function_exists( 'sywat_render_registration_scripts' ) ) {
 
         $promo_rules = sywat_registration_build_promo_rules_payload( $tournament_name, $t_profiles );
 
-        // Build script URL from SYWAT_PLUGIN_URL and version from SYWAT_PLUGIN_VERSION
-        $js_url  = SYWAT_PLUGIN_URL . 'assets/js/sywat-registration.js';
-        $version = SYWAT_PLUGIN_VERSION;
+        // Build script URL from SYWAT_PLUGIN_URL and version with filemtime() / SYWAT_PLUGIN_VERSION cache-busting
+        $rel_path = 'assets/js/sywat-registration.js';
+        $js_url   = SYWAT_PLUGIN_URL . $rel_path;
+        $js_file  = defined( 'SYWAT_PLUGIN_DIR' ) ? SYWAT_PLUGIN_DIR . $rel_path : '';
+        $version  = ( $js_file !== '' && file_exists( $js_file ) )
+            ? (string) filemtime( $js_file )
+            : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : false );
 
         // Enqueue external JavaScript file in footer with zero jQuery dependency
         wp_enqueue_script( 'sywat-registration-js', $js_url, array(), $version, true );
