@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-registration.js
  * Description: Manages multi-archer phone intake rows with per-archer multi-line checkbox matrices (zero pre-checked defaults, single-entry multi-line registration), simplified 3-tier Category / Rate selection (Cub, Youth, Adult), round/pricing profile fee synchronization, live First-Time/Lapsed Shooter promo detection, dynamic Household Family Cap calculation (line or tournament scope), pre-submit blank-row pruning & line-selection validation, instant dirty-guarded Clear Form reset, unified Member Directory + 18-Month TFAA age-division & shooter autocomplete on both Caller / Primary Archer Name (#sywat_group_name) and every Archer Full Name row (.sywat-archer-name-input) with given-name alias & stem matching, and the dedicated Bulk Spreadsheet Import modal (#sywat_import_modal).
  * Compliance: Vanilla JS only (zero jQuery), namespaced window.SYWAT.registration controller (zero bare globals), single delegated data-sywat-action listeners (input, focusin, change, click, submit), zero document-level keydown listeners, zero element.style.* mutations, class-based visibility (.active / .sywat-hidden / .sywat-field-relative).
- * Version: 7.5.5
+ * Version: 7.5.6
  */
 
 (function() {
@@ -985,7 +985,7 @@
 
     function initAutoDismissAlerts() {
         setTimeout(function() {
-            const alerts = document.querySelectorAll('#sywat-notice.sywat-alert-success');
+            const alerts = document.querySelectorAll('.sywat-alert.sywat-alert-success');
             alerts.forEach(function(alert) {
                 if (
                     alert.closest('.sywat-modal-backdrop') ||
