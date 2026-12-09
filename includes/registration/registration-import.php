@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Bulk Spreadsheet Import & Template Download Handler (.xlsx, .csv)
  * Path: includes/registration/registration-import.php
- * Description: Handles tournament-aware 8-column .xlsx template downloads on template_redirect and processes strict 8-column roster imports (with distance-neutral 3-tier Category / Rate selection: Cub, Youth, Adult) using hoisted O(1) lookups, canonical shorthand/full line-time matching, canonical official archer name & verified division resolution (Member DB + 18-month TFAA history) without guessing divisions for unmatched shooters, First+Last duplicate prevention, deterministic household grouping, Paid/Unpaid Check-In mapping, Waitlist overflow, per-tournament MySQL advisory locking (sywat_reg_store_acquire_lock) with fresh InnoDB capacity reads, and set-based batch persistence inside a nested-safe InnoDB transaction.
- * Compliance: Pure action/import layer — delegates OpenXML/ZIP operations to sywat-spreadsheet-helpers.php, zero output at include time, zero inline styles, O(1) hashtable lookups, per-tournament locking, set-based batch persistence, omitted closing PHP tag.
+ * Description: Handles tournament-aware 8-column .xlsx template downloads on template_redirect (gated by Roles Manager register_shooters or checkin_archers capabilities) and processes strict 8-column roster imports (with distance-neutral 3-tier Category / Rate selection: Cub, Youth, Adult) using hoisted O(1) lookups, canonical shorthand/full line-time matching, canonical official archer name & verified division resolution (Member DB + 18-month TFAA history) without guessing divisions for unmatched shooters, First+Last duplicate prevention, deterministic household grouping, Paid/Unpaid Check-In mapping, Waitlist overflow, per-tournament MySQL advisory locking (sywat_reg_store_acquire_lock) with fresh InnoDB capacity reads, set-based batch persistence inside a nested-safe InnoDB transaction, and strictly post-COMMIT legacy option / caller phone cache flushing.
+ * Compliance: Pure action/import layer — delegates OpenXML/ZIP operations to sywat-spreadsheet-helpers.php, zero output at include time, zero inline styles, O(1) hashtable lookups, per-tournament locking, set-based batch persistence, zero non-SQL option writes before COMMIT, autoload = false on option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.5.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -22,7 +22,9 @@ if ( ! function_exists( 'sywat_build_import_template_xlsx' ) && defined( 'SYWAT_
 
 /**
  * Intercept and stream the tournament-aware Excel (.xlsx) import template (with .csv fallback).
- * Runs on template_redirect prior to theme output, guarded by nonce and desk capability.
+ * Runs on template_redirect prior to theme output, guarded by nonce and registration/desk capability.
+ *
+ * @return void
  */
 add_action( 'template_redirect', 'sywat_handle_download_import_template' );
 if ( ! function_exists( 'sywat_handle_download_import_template' ) ) {
@@ -36,8 +38,11 @@ if ( ! function_exists( 'sywat_handle_download_import_template' ) ) {
             wp_die( 'Security token expired. Please refresh the page and try again.', 'Security Check', array( 'response' => 403 ) );
         }
 
-        if ( ! function_exists( 'sywat_can_access_desk' ) || ! sywat_can_access_desk() ) {
-            wp_die( 'Access denied. Desk management access required.', 'Access Denied', array( 'response' => 403 ) );
+        $can_download = ( function_exists( 'sywat_can_register_shooters' ) && sywat_can_register_shooters() )
+                     || ( function_exists( 'sywat_can_access_desk' ) && sywat_can_access_desk() );
+
+        if ( ! is_user_logged_in() || ! $can_download ) {
+            wp_die( 'Access denied. Registration or Desk permission is required.', 'Access Denied', array( 'response' => 403 ) );
         }
 
         $tourn_name  = isset( $_GET['selected_tournament'] ) ? sanitize_text_field( wp_unslash( $_GET['selected_tournament'] ) ) : '';
@@ -128,7 +133,8 @@ if ( ! function_exists( 'sywat_handle_download_import_template' ) ) {
 /**
  * Validate, group, price, and persist shooters uploaded via the 8-column spreadsheet modal (.xlsx or .csv).
  * Acquires the per-tournament MySQL advisory lock, refreshes authoritative InnoDB registrations,
- * and commits all imported rows in a single set-based batch inside a nested-safe transaction.
+ * commits all imported rows in a single set-based batch inside a nested-safe transaction, and flushes
+ * any non-SQL option side-effects strictly after COMMIT.
  *
  * @param string $tourn_name       Selected tournament name (unslashed).
  * @param string $target_line_idx  Fallback line index (unused when spreadsheet specifies Line Day & Line Time).
@@ -489,6 +495,10 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
             }
         }
 
+        $deferred_legacy_records = array();
+        $phone_cache_updates     = array();
+        $commit_succeeded        = false;
+
         try {
             if ( function_exists( 'sywat_reg_store_get_tournament_records' ) ) {
                 $registrations = sywat_reg_store_get_tournament_records( $tourn_name, array( 'exclude_historical' => true ) );
@@ -628,6 +638,15 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                     'created_at'      => $now_mysql,
                 );
 
+                if ( $s['phone'] !== '' ) {
+                    if ( $s['contact_name'] !== '' ) {
+                        $phone_cache_updates[ strtolower( $s['contact_name'] ) ] = $s['phone'];
+                    }
+                    if ( $canonical_name !== '' ) {
+                        $phone_cache_updates[ strtolower( $canonical_name ) ] = $s['phone'];
+                    }
+                }
+
                 $dup_lookup[ $ex_dup_key ] = true;
                 if ( $fl_dup_key !== '' ) {
                     $dup_lookup[ $fl_dup_key ] = true;
@@ -668,9 +687,10 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                             $registrations[] = $persisted_rec;
                         }
                     } else {
+                        // Stage legacy fallback writes in memory; flush strictly AFTER COMMIT succeeds
                         foreach ( $records_to_persist as $persisted_rec ) {
-                            update_option( 'sywat_t_' . $t_slug . '_' . $persisted_rec['id'], $persisted_rec, false );
-                            $registrations[] = $persisted_rec;
+                            $deferred_legacy_records[] = $persisted_rec;
+                            $registrations[]           = $persisted_rec;
                         }
                     }
 
@@ -682,10 +702,18 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
 
                     if ( $tx_started ) {
                         if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
-                            sywat_reg_store_commit_transaction();
+                            $commit_succeeded = (bool) sywat_reg_store_commit_transaction();
                         } else {
                             $wpdb->query( 'COMMIT' );
+                            $commit_succeeded = true;
                         }
+                    } else {
+                        $commit_succeeded = true;
+                    }
+
+                    if ( ! $commit_succeeded ) {
+                        $GLOBALS['sywat_import_modal_error'] = 'Database commit failed during batch import. No partial records were saved.';
+                        return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import commit failed and was rolled back safely.</div>';
                     }
                 } catch ( \Throwable $e ) {
                     if ( $tx_started ) {
@@ -695,8 +723,44 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
                             $wpdb->query( 'ROLLBACK' );
                         }
                     }
+                    $deferred_legacy_records = array();
+                    $phone_cache_updates     = array();
                     $GLOBALS['sywat_import_modal_error'] = 'Database error during batch import: ' . esc_html( $e->getMessage() );
                     return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Import failed and was rolled back safely.</div>';
+                }
+
+                // Post-Commit Side-Effects: flush any legacy fallback options & caller phone cache strictly AFTER COMMIT
+                if ( $commit_succeeded && ! empty( $deferred_legacy_records ) ) {
+                    $final_by_id = array();
+                    if ( is_array( $registrations ) ) {
+                        foreach ( $registrations as $r_item ) {
+                            if ( is_array( $r_item ) && ! empty( $r_item['id'] ) ) {
+                                $final_by_id[ (string) $r_item['id'] ] = $r_item;
+                            }
+                        }
+                    }
+                    foreach ( $deferred_legacy_records as $legacy_rec ) {
+                        $lid       = (string) $legacy_rec['id'];
+                        $final_rec = isset( $final_by_id[ $lid ] ) ? $final_by_id[ $lid ] : $legacy_rec;
+                        update_option( 'sywat_t_' . $t_slug . '_' . $lid, $final_rec, false );
+                    }
+                }
+
+                if ( $commit_succeeded && ! empty( $phone_cache_updates ) ) {
+                    $phone_cache   = get_option( 'sywat_shooter_phones_cache', array() );
+                    $phone_cache   = is_array( $phone_cache ) ? $phone_cache : array();
+                    $cache_changed = false;
+
+                    foreach ( $phone_cache_updates as $p_key => $p_val ) {
+                        if ( ! isset( $phone_cache[ $p_key ] ) || $phone_cache[ $p_key ] !== $p_val ) {
+                            $phone_cache[ $p_key ] = $p_val;
+                            $cache_changed         = true;
+                        }
+                    }
+
+                    if ( $cache_changed ) {
+                        update_option( 'sywat_shooter_phones_cache', $phone_cache, false );
+                    }
                 }
             }
         } finally {
@@ -708,7 +772,7 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
         if ( $imported_count === 0 && $waitlisted_count === 0 ) {
             $warn  = 'No new shooters were imported. ';
             $warn .= ( $skipped_dup > 0 ) ? "Skipped {$skipped_dup} duplicate(s)." : 'Please verify your template data.';
-            return '<div id="sywat-notice" class="sywat-alert sywat-alert-warning">' . esc_html( $warn ) . '</div>';
+            return '<div id="sywat-notice" class="sywat-alert sywat-alert-info">' . esc_html( $warn ) . '</div>';
         }
 
         $msg_parts = array();
@@ -722,7 +786,7 @@ if ( ! function_exists( 'sywat_handle_import_shooters' ) ) {
             $msg_parts[] = "Skipped {$skipped_dup} duplicate(s).";
         }
 
-        $alert_class = ( $imported_count > 0 ) ? 'sywat-alert-success' : 'sywat-alert-warning';
+        $alert_class = ( $imported_count > 0 ) ? 'sywat-alert-success' : 'sywat-alert-info';
         return '<div id="sywat-notice" class="sywat-alert ' . $alert_class . '">' . esc_html( implode( ' ', $msg_parts ) ) . '</div>';
     }
 }
