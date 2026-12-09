@@ -2,18 +2,18 @@
 /**
  * Module: Check-In Desk Portal Controller
  * Path: includes/checkin/class-sywat-checkin.php
- * Description: Main entry point and shortcode definition for the Check-In Desk portal, orchestrating on-demand legacy install migrations (checkin-install.php), raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js), shared Shooting Styles & Division Rule engine, Member Directory shooter profiles, 18-month TFAA historical shooter datasets, active tournament pricing/promoter data, and zero-reload AJAX check-in controller.
- * Compliance: Zero HTML echo at include time, on-demand install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, omitted closing PHP tag.
+ * Description: Main entry point and shortcode definition for the Check-In Desk portal ([sywat_desk]), enforcing login, Roles Manager checkin_archers capability (sywat_can_access_desk()), and no-cache headers, lazy-loading checkin-install.php strictly when sywat_desk_migrations_v1_done is not yet set, orchestrating raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js) with namespaced window.SYWAT.checkinConfig alongside legacy localized datasets.
+ * Compliance: Pure controller shell — zero HTML echo at include time, strict flag-gated install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, no-cache enforcement, omitted closing PHP tag.
  * Shortcode: [sywat_desk]
  * Author: SYWAT Archery
- * Version: 7.7.0
+ * Version: 7.7.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-// Load Check-In Desk Runtime Sub-Modules (checkin-install.php is lazy-loaded on demand)
+// Load Check-In Desk Runtime Sub-Modules (checkin-install.php is lazy-loaded strictly when migration flag is pending)
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-data.php';
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-helpers.php';
 require_once SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-actions.php';
@@ -32,16 +32,21 @@ if ( ! shortcode_exists( 'sywat_desk' ) ) {
  */
 if ( ! function_exists( 'render_sywat_desk_app' ) ) {
     function render_sywat_desk_app() {
-        // Central Permissions Check
-        if ( function_exists( 'sywat_can_access_desk' ) && ! sywat_can_access_desk() ) {
+        // Central Login & Permissions Check
+        if ( ! is_user_logged_in() || ( function_exists( 'sywat_can_access_desk' ) && ! sywat_can_access_desk() ) ) {
             return '<div class="sywat-wrap sywat-card-sm"><div class="sywat-alert sywat-alert-danger">Access denied. Management or staff access required.</div></div>';
         }
 
+        if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+            define( 'DONOTCACHEPAGE', true );
+        }
+        nocache_headers();
+
         ob_start();
 
-        // 1. Lazy-load and execute one-time legacy migrations only on non-POST page renders
+        // 1. Lazy-load and execute one-time legacy migrations ONLY when schema flag indicates migration is pending
         $posted_action = isset( $_POST['sywat_action'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_action'] ) ) : '';
-        if ( $posted_action === '' ) {
+        if ( $posted_action === '' && get_option( 'sywat_desk_migrations_v1_done', '' ) !== '1' ) {
             $install_file = SYWAT_PLUGIN_DIR . 'includes/checkin/checkin-install.php';
             if ( ! function_exists( 'sywat_desk_run_migrations' ) && file_exists( $install_file ) ) {
                 require_once $install_file;
@@ -167,8 +172,11 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
 
         wp_enqueue_script( $matcher_handle, SYWAT_PLUGIN_URL . 'assets/js/sywat-checkin-matcher.js', $base_deps, $matcher_ver, true );
 
-        $divisions_meta = isset( $data['divisions_meta'] ) && is_array( $data['divisions_meta'] ) ? $data['divisions_meta'] : array();
-        $pricing_bundle = array(
+        $divisions_meta   = isset( $data['divisions_meta'] ) && is_array( $data['divisions_meta'] ) ? $data['divisions_meta'] : array();
+        $history_profiles = isset( $data['history_profiles'] ) && is_array( $data['history_profiles'] ) ? $data['history_profiles'] : array();
+        $families_by_line = isset( $data['existing_families_by_line'] ) && is_array( $data['existing_families_by_line'] ) ? $data['existing_families_by_line'] : array();
+        $tfaa_list        = array_values( $js_tfaa_desk_data );
+        $pricing_bundle   = array(
             'tournamentName' => isset( $data['selected_tournament'] ) ? $data['selected_tournament'] : '',
             'defaultProfile' => isset( $data['default_pricing_profile'] ) ? $data['default_pricing_profile'] : 'indoor',
             'isMultiRound'   => ! empty( $data['is_multi_round'] ),
@@ -176,12 +184,23 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
             'promoRules'     => isset( $data['promo_rules'] ) && is_array( $data['promo_rules'] ) ? $data['promo_rules'] : array(),
         );
 
-        $inline_js = 'window.sywatHistory = ' . wp_json_encode( $data['history_profiles'] ) . '; ' .
-                     'window.sywatDeskMembers = ' . wp_json_encode( $js_member_desk_data ) . '; ' .
-                     'window.sywatDeskTfaaShooters = ' . wp_json_encode( array_values( $js_tfaa_desk_data ) ) . '; ' .
-                     'window.existingFamiliesByLine = ' . wp_json_encode( $data['existing_families_by_line'] ) . '; ' .
-                     'window.sywatDeskDivisions = ' . wp_json_encode( $divisions_meta ) . '; ' .
-                     'window.sywatDeskPricing = ' . wp_json_encode( $pricing_bundle ) . ';';
+        $checkin_config = array(
+            'history'                => $history_profiles,
+            'members'                => $js_member_desk_data,
+            'tfaaShooters'           => $tfaa_list,
+            'existingFamiliesByLine' => $families_by_line,
+            'divisions'              => $divisions_meta,
+            'pricing'                => $pricing_bundle,
+        );
+
+        $inline_js = 'window.SYWAT = window.SYWAT || {}; ' .
+                     'window.SYWAT.checkinConfig = ' . wp_json_encode( $checkin_config ) . '; ' .
+                     'window.sywatHistory = window.SYWAT.checkinConfig.history; ' .
+                     'window.sywatDeskMembers = window.SYWAT.checkinConfig.members; ' .
+                     'window.sywatDeskTfaaShooters = window.SYWAT.checkinConfig.tfaaShooters; ' .
+                     'window.existingFamiliesByLine = window.SYWAT.checkinConfig.existingFamiliesByLine; ' .
+                     'window.sywatDeskDivisions = window.SYWAT.checkinConfig.divisions; ' .
+                     'window.sywatDeskPricing = window.SYWAT.checkinConfig.pricing;';
 
         wp_add_inline_script( $matcher_handle, $inline_js, 'before' );
 
@@ -213,6 +232,10 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
             'nonce'   => wp_create_nonce( 'sywat_desk_action' ),
         );
 
-        wp_add_inline_script( $ajax_handle, 'window.sywatDeskAjax = ' . wp_json_encode( $ajax_config ) . ';', 'before' );
+        $ajax_inline = 'window.SYWAT = window.SYWAT || {}; ' .
+                       'window.SYWAT.checkinAjaxConfig = ' . wp_json_encode( $ajax_config ) . '; ' .
+                       'window.sywatDeskAjax = window.SYWAT.checkinAjaxConfig;';
+
+        wp_add_inline_script( $ajax_handle, $ajax_inline, 'before' );
     }
 }
