@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Historical TFAA Results Data Access & Atomic Batch Persistence
  * Path: includes/history/history-data.php
- * Description: Pure data access and remote HTTP fetching layer for historical TFAA season/tournament migration. Validates TFAA HTTPS hosts via wp_parse_url(), supports single and concurrent multi-URL fetching via WpOrg\Requests\Requests::request_multiple(), persists permanent discovered season manifests (sywat_history_discovered_seasons) sorted strictly by start_date descending and per-season tournament manifests (sywat_history_discovered_events) in wp_options (autoload = 'no') hydrated with live import status and scorecard counts from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback), seeds sywat_seasons_list via sywat_get_seasons() so active/default seasons are never overwritten, and executes atomic batch score persistence and purges inside nested-safe InnoDB transactions (with legacy wp_options fallback, autoload = 'no').
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, indexed InnoDB store reads/writes, O(1) hashtable lookups, explicit transactions, object cache invalidation, omitted closing PHP tag.
+ * Description: Pure data access and remote HTTP fetching layer for historical TFAA season/tournament migration. Validates TFAA HTTPS hosts via wp_parse_url(), supports single and concurrent multi-URL fetching via WpOrg\Requests\Requests::request_multiple(), persists permanent discovered season manifests (sywat_history_discovered_seasons) sorted strictly by start_date descending and per-season tournament manifests (sywat_history_discovered_events) in wp_options (autoload = false) hydrated via set-based SQL GROUP BY scorecard counts on {$wpdb->prefix}sywat_registrations (zero N+1 per-tournament queries), seeds sywat_seasons_list via sywat_get_seasons() so active/default seasons are never overwritten, and executes atomic batch score persistence and purges inside explicit transactions with all non-SQL option/cache side-effects flushed strictly after COMMIT.
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero dbDelta() routines, set-based indexed InnoDB store reads/writes, zero N+1 loops, zero non-SQL option/cache side-effects before COMMIT, explicit autoload = false on all option writes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.0
+ * Version: 1.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -251,7 +251,7 @@ if ( ! function_exists( 'sywat_history_get_existing_season_stats' ) ) {
 }
 
 /**
- * Persist discovered TFAA seasons permanently in wp_options (autoload = 'no'),
+ * Persist discovered TFAA seasons permanently in wp_options (autoload = false),
  * merging with any previously saved seasons so historical manifests are never lost.
  *
  * @param array $parsed_seasons List of canonical season payloads from sywat_history_parse_season_dropdown().
@@ -388,7 +388,7 @@ if ( ! function_exists( 'sywat_history_get_discovered_seasons' ) ) {
 }
 
 /**
- * Persist a season's discovered tournament manifest permanently in wp_options (autoload = 'no'),
+ * Persist a season's discovered tournament manifest permanently in wp_options (autoload = false),
  * keyed by season slug and event_id so individual tournaments and their import status survive page reloads.
  *
  * @param string $season_slug  Canonical season slug.
@@ -455,13 +455,16 @@ if ( ! function_exists( 'sywat_history_save_discovered_events' ) ) {
 /**
  * Retrieve permanently stored discovered tournaments (either for a single season slug or all seasons),
  * hydrated in real time with already_imported status and imported archer scorecard counts
- * from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (with legacy wp_options fallback).
+ * using a single set-based SQL GROUP BY count query on {$wpdb->prefix}sywat_registrations
+ * (with a chunked set-based legacy wp_options fallback — zero N+1 per-tournament queries).
  *
  * @param string $season_slug Optional season slug. When empty, returns map of season_slug => events[].
  * @return array              Hydrated event list (if $season_slug supplied) or map of all seasons' events.
  */
 if ( ! function_exists( 'sywat_history_get_discovered_events' ) ) {
     function sywat_history_get_discovered_events( $season_slug = '' ) {
+        global $wpdb;
+
         $all_saved = get_option( 'sywat_history_discovered_events', array() );
         if ( ! is_array( $all_saved ) ) {
             $all_saved = array();
@@ -472,10 +475,9 @@ if ( ! function_exists( 'sywat_history_get_discovered_events' ) ) {
             $existing_tournaments = array();
         }
 
-        $clean_slug           = sanitize_title( (string) $season_slug );
-        $imported_by_title    = array();
-        $imported_by_event_id = array();
-        $has_store_reader     = function_exists( 'sywat_reg_store_get_tournament_records' );
+        $clean_slug        = sanitize_title( (string) $season_slug );
+        $candidate_events  = array();
+        $candidate_t_slugs = array();
 
         foreach ( $existing_tournaments as $t_name => $t_data ) {
             if ( ! is_array( $t_data ) ) {
@@ -491,17 +493,86 @@ if ( ! function_exists( 'sywat_history_get_discovered_events' ) ) {
                 }
             }
 
-            $a_count = 0;
-            if ( $has_store_reader ) {
-                $t_recs  = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
-                $a_count = is_array( $t_recs ) ? count( $t_recs ) : 0;
-            } else {
-                $t_slug  = sanitize_title( $t_name );
-                $scores  = get_option( 'sywat_scores_' . $t_slug, array() );
-                $a_count = is_array( $scores ) ? count( $scores ) : 0;
+            $t_slug = sanitize_title( $t_name );
+            if ( $t_slug === '' ) {
+                continue;
             }
 
-            $t_ev_id = isset( $t_data['tfaa_event_id'] ) ? intval( $t_data['tfaa_event_id'] ) : 0;
+            $candidate_events[ $t_name ] = array(
+                'slug'     => $t_slug,
+                'event_id' => isset( $t_data['tfaa_event_id'] ) ? intval( $t_data['tfaa_event_id'] ) : 0,
+            );
+            $candidate_t_slugs[ $t_slug ] = $t_slug;
+        }
+
+        // Set-based O(1) lookup map of tournament_slug => archer_count (zero N+1 queries)
+        $counts_by_t_slug = array();
+        if ( ! empty( $candidate_t_slugs ) ) {
+            $slug_list   = array_values( $candidate_t_slugs );
+            $store_ready = function_exists( 'sywat_reg_store_ensure_ready' )
+                && function_exists( 'sywat_reg_store_table_name' )
+                && sywat_reg_store_ensure_ready();
+
+            if ( $store_ready ) {
+                $reg_table = sywat_reg_store_table_name();
+                foreach ( array_chunk( $slug_list, 250 ) as $slug_chunk ) {
+                    $in_sql = implode( ', ', array_fill( 0, count( $slug_chunk ), '%s' ) );
+                    $rows   = $wpdb->get_results(
+                        $wpdb->prepare(
+                            "SELECT tournament_slug, COUNT(*) AS cnt FROM {$reg_table} WHERE is_deleted = 0 AND tournament_slug IN ({$in_sql}) GROUP BY tournament_slug",
+                            $slug_chunk
+                        )
+                    );
+                    if ( is_array( $rows ) ) {
+                        foreach ( $rows as $row ) {
+                            if ( ! empty( $row->tournament_slug ) ) {
+                                $counts_by_t_slug[ (string) $row->tournament_slug ] = intval( $row->cnt );
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bulk legacy fallback ONLY for any candidate slugs not present in InnoDB
+            $missing_opt_names = array();
+            $opt_to_slug_map   = array();
+            foreach ( $slug_list as $cand_slug ) {
+                if ( ! isset( $counts_by_t_slug[ $cand_slug ] ) ) {
+                    $opt_key                     = 'sywat_scores_' . $cand_slug;
+                    $missing_opt_names[]         = $opt_key;
+                    $opt_to_slug_map[ $opt_key ] = $cand_slug;
+                }
+            }
+
+            if ( ! empty( $missing_opt_names ) ) {
+                foreach ( array_chunk( $missing_opt_names, 200 ) as $opt_chunk ) {
+                    $in_sql   = implode( ', ', array_fill( 0, count( $opt_chunk ), '%s' ) );
+                    $opt_rows = $wpdb->get_results(
+                        $wpdb->prepare(
+                            "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name IN ({$in_sql})",
+                            $opt_chunk
+                        )
+                    );
+                    if ( is_array( $opt_rows ) ) {
+                        foreach ( $opt_rows as $opt_row ) {
+                            $o_name = isset( $opt_row->option_name ) ? (string) $opt_row->option_name : '';
+                            if ( $o_name !== '' && isset( $opt_to_slug_map[ $o_name ] ) ) {
+                                $decoded = maybe_unserialize( $opt_row->option_value );
+                                $counts_by_t_slug[ $opt_to_slug_map[ $o_name ] ] = is_array( $decoded ) ? count( $decoded ) : 0;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $imported_by_title    = array();
+        $imported_by_event_id = array();
+
+        foreach ( $candidate_events as $t_name => $meta ) {
+            $t_slug  = $meta['slug'];
+            $t_ev_id = $meta['event_id'];
+            $a_count = isset( $counts_by_t_slug[ $t_slug ] ) ? $counts_by_t_slug[ $t_slug ] : 0;
 
             $info = array(
                 'title'        => $t_name,
@@ -617,7 +688,8 @@ if ( ! function_exists( 'sywat_history_upsert_season' ) ) {
 /**
  * Atomically persist a historical tournament and all parsed score rows into the indexed
  * {$wpdb->prefix}sywat_registrations InnoDB store inside a nested-safe transaction (with
- * legacy wp_options fallback when the store helper is unavailable, autoload = 'no').
+ * legacy wp_options fallback when the store helper is unavailable, autoload = false),
+ * flushing sywat_tournaments_list, sywat_locks_{slug}, and discovered manifests strictly post-COMMIT.
  *
  * @param array $event_item    Normalized tournament manifest item.
  * @param array $season_record Canonical season record.
@@ -657,7 +729,7 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
         $new_regs   = $built['registrations'];
         $new_scores = $built['scores'];
 
-        // 1. Save or update tournament configuration in sywat_tournaments_list (published for [sywat_results])
+        // 1. Stage tournament configuration in memory first; flush to wp_options strictly AFTER score transaction commits
         $tournaments = get_option( 'sywat_tournaments_list', array() );
         if ( ! is_array( $tournaments ) ) {
             $tournaments = array();
@@ -679,8 +751,6 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
         }
 
         $tournaments[ $t_name ] = $t_record;
-        update_option( 'sywat_tournaments_list', $tournaments, false );
-        wp_cache_delete( 'sywat_tournaments_list', 'options' );
 
         // 2. Primary Persistence: Indexed {$wpdb->prefix}sywat_registrations InnoDB Store
         if ( function_exists( 'sywat_reg_store_upsert_batch' ) ) {
@@ -695,9 +765,9 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
             try {
                 // Remove any prior historical rows for this tournament before batch-upserting fresh records
                 if ( function_exists( 'sywat_reg_store_get_tournament_records' ) && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
-                    $existing_rows   = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
-                    $stale_hist_ids  = array();
-                    $hist_id_prefix  = 'hist_' . $event_id . '_';
+                    $existing_rows  = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
+                    $stale_hist_ids = array();
+                    $hist_id_prefix = 'hist_' . $event_id . '_';
                     if ( is_array( $existing_rows ) ) {
                         foreach ( $existing_rows as $ex_row ) {
                             $ex_id = isset( $ex_row['id'] ) ? (string) $ex_row['id'] : '';
@@ -709,7 +779,7 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
                         }
                     }
                     if ( ! empty( $stale_hist_ids ) ) {
-                        sywat_reg_store_delete_records_batch( $stale_hist_ids );
+                        sywat_reg_store_delete_records_batch( $stale_hist_ids, $t_name );
                     }
                 }
 
@@ -738,7 +808,14 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
 
                 if ( $tx_started ) {
                     if ( function_exists( 'sywat_reg_store_commit_transaction' ) ) {
-                        sywat_reg_store_commit_transaction();
+                        if ( ! sywat_reg_store_commit_transaction() ) {
+                            return array(
+                                'success'      => false,
+                                'archer_count' => 0,
+                                'title'        => $t_name,
+                                'error'        => 'Database commit failed while saving historical score rows.',
+                            );
+                        }
                     } else {
                         $wpdb->query( 'COMMIT' );
                     }
@@ -759,6 +836,9 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
                 );
             }
 
+            // Post-Commit Side-Effects: publish tournament config and lock line 0 strictly AFTER COMMIT
+            update_option( 'sywat_tournaments_list', $tournaments, false );
+            wp_cache_delete( 'sywat_tournaments_list', 'options' );
             update_option( 'sywat_locks_' . $t_slug, array( '0' => 1 ), false );
             wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
         } else {
@@ -840,10 +920,13 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
 
             $wpdb->query( 'COMMIT' );
 
+            // Post-Commit Side-Effects: update tournament list, master maps, locks, and caches strictly AFTER COMMIT
+            update_option( 'sywat_tournaments_list', $tournaments, false );
             update_option( 'sywat_registrations_' . $t_slug, $merged_master_regs, false );
             update_option( 'sywat_scores_' . $t_slug, $merged_scores_map, false );
             update_option( 'sywat_locks_' . $t_slug, array( '0' => 1 ), false );
 
+            wp_cache_delete( 'sywat_tournaments_list', 'options' );
             wp_cache_delete( 'sywat_registrations_' . $t_slug, 'options' );
             wp_cache_delete( 'sywat_scores_' . $t_slug, 'options' );
             wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
@@ -883,7 +966,8 @@ if ( ! function_exists( 'sywat_history_save_event_scores_atomic' ) ) {
 /**
  * Purge all imported historical tournaments and score rows for a specific season slug
  * from the indexed {$wpdb->prefix}sywat_registrations InnoDB store (and legacy wp_options keys)
- * inside an explicit transaction while preserving permanent discovered manifests.
+ * inside an explicit SQL transaction, flushing object caches and master option lists strictly post-COMMIT
+ * while preserving permanent discovered manifests.
  *
  * @param string $season_slug Target archived season slug.
  * @return array              Summary array with 'success', 'events_removed', 'rows_removed', and 'message'.
@@ -923,64 +1007,126 @@ if ( ! function_exists( 'sywat_history_purge_season_data' ) ) {
             }
 
             if ( ! empty( $t_data['historical_import'] ) ) {
-                $target_slugs[ $t_name ] = sanitize_title( $t_name );
+                $t_slug = sanitize_title( $t_name );
+                if ( $t_slug !== '' ) {
+                    $target_slugs[ $t_name ] = $t_slug;
+                }
             } else {
                 $has_non_hist_events = true;
             }
         }
 
-        $rows_removed = 0;
+        if ( empty( $target_slugs ) ) {
+            return array(
+                'success'        => true,
+                'events_removed' => 0,
+                'rows_removed'   => 0,
+                'message'        => 'No imported historical events found for this season.',
+            );
+        }
 
-        // 1. Purge historical rows from indexed {$wpdb->prefix}sywat_registrations InnoDB store
-        if ( function_exists( 'sywat_reg_store_get_tournament_records' ) && function_exists( 'sywat_reg_store_delete_records_batch' ) ) {
-            $innodb_ids_to_delete = array();
-            foreach ( array_keys( $target_slugs ) as $t_name ) {
-                $t_rows = sywat_reg_store_get_tournament_records( $t_name, array( 'exclude_historical' => false ) );
-                if ( is_array( $t_rows ) ) {
-                    foreach ( $t_rows as $row ) {
-                        if ( ! empty( $row['id'] ) ) {
-                            $innodb_ids_to_delete[] = (string) $row['id'];
-                        }
-                    }
-                }
-            }
-            if ( ! empty( $innodb_ids_to_delete ) ) {
-                $del_res = sywat_reg_store_delete_records_batch( $innodb_ids_to_delete );
-                if ( is_array( $del_res ) && isset( $del_res['deleted'] ) ) {
-                    $rows_removed += intval( $del_res['deleted'] );
-                } else {
-                    $rows_removed += count( $innodb_ids_to_delete );
-                }
+        $rows_removed    = 0;
+        $unique_t_slugs  = array_values( array_unique( array_values( $target_slugs ) ) );
+        $cache_keys      = array();
+        $exact_opt_names = array();
+
+        foreach ( $unique_t_slugs as $t_slug ) {
+            $opt_group = array(
+                'sywat_registrations_' . $t_slug,
+                'sywat_scores_' . $t_slug,
+                'sywat_locks_' . $t_slug,
+                'sywat_dates_' . $t_slug,
+            );
+            foreach ( $opt_group as $opt_name ) {
+                $exact_opt_names[] = $opt_name;
+                $cache_keys[]      = $opt_name;
             }
         }
 
-        // 2. Clean up any legacy wp_options historical rows and tournament caches
+        // 1. Purge historical rows from indexed {$wpdb->prefix}sywat_registrations InnoDB store using set-based SQL
+        $store_ready = function_exists( 'sywat_reg_store_ensure_ready' )
+            && function_exists( 'sywat_reg_store_table_name' )
+            && sywat_reg_store_ensure_ready();
+
         $wpdb->query( 'START TRANSACTION' );
 
-        foreach ( $target_slugs as $t_name => $t_slug ) {
-            $deleted = $wpdb->query(
+        if ( $store_ready ) {
+            $reg_table = sywat_reg_store_table_name();
+            foreach ( array_chunk( $unique_t_slugs, 250 ) as $slug_chunk ) {
+                $in_sql      = implode( ', ', array_fill( 0, count( $slug_chunk ), '%s' ) );
+                $deleted_cnt = $wpdb->query(
+                    $wpdb->prepare(
+                        "DELETE FROM {$reg_table} WHERE is_historical = 1 AND tournament_slug IN ({$in_sql})",
+                        $slug_chunk
+                    )
+                );
+                if ( false === $deleted_cnt ) {
+                    $wpdb->query( 'ROLLBACK' );
+                    return array(
+                        'success'        => false,
+                        'events_removed' => 0,
+                        'rows_removed'   => 0,
+                        'message'        => 'Database error while purging historical InnoDB score rows.',
+                    );
+                }
+                $rows_removed += intval( $deleted_cnt );
+            }
+        }
+
+        // 2. Purge legacy wp_options historical rows and exact tournament cache options inside the SQL transaction
+        foreach ( $unique_t_slugs as $t_slug ) {
+            $deleted_opts = $wpdb->query(
                 $wpdb->prepare(
                     "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
                     $wpdb->esc_like( 'sywat_t_' . $t_slug . '_hist_' ) . '%'
                 )
             );
-            if ( is_numeric( $deleted ) && $rows_removed === 0 ) {
-                $rows_removed += intval( $deleted );
+            if ( false === $deleted_opts ) {
+                $wpdb->query( 'ROLLBACK' );
+                return array(
+                    'success'        => false,
+                    'events_removed' => 0,
+                    'rows_removed'   => 0,
+                    'message'        => 'Database error while purging legacy historical options.',
+                );
             }
+            if ( ! $store_ready ) {
+                $rows_removed += intval( $deleted_opts );
+            }
+        }
 
-            delete_option( 'sywat_registrations_' . $t_slug );
-            delete_option( 'sywat_scores_' . $t_slug );
-            delete_option( 'sywat_locks_' . $t_slug );
-            delete_option( 'sywat_dates_' . $t_slug );
-
-            wp_cache_delete( 'sywat_registrations_' . $t_slug, 'options' );
-            wp_cache_delete( 'sywat_scores_' . $t_slug, 'options' );
-            wp_cache_delete( 'sywat_locks_' . $t_slug, 'options' );
-
-            unset( $tournaments[ $t_name ] );
+        if ( ! empty( $exact_opt_names ) ) {
+            foreach ( array_chunk( $exact_opt_names, 250 ) as $opt_chunk ) {
+                $in_sql       = implode( ', ', array_fill( 0, count( $opt_chunk ), '%s' ) );
+                $deleted_maps = $wpdb->query(
+                    $wpdb->prepare(
+                        "DELETE FROM {$wpdb->options} WHERE option_name IN ({$in_sql})",
+                        $opt_chunk
+                    )
+                );
+                if ( false === $deleted_maps ) {
+                    $wpdb->query( 'ROLLBACK' );
+                    return array(
+                        'success'        => false,
+                        'events_removed' => 0,
+                        'rows_removed'   => 0,
+                        'message'        => 'Database error while removing tournament score caches.',
+                    );
+                }
+            }
         }
 
         $wpdb->query( 'COMMIT' );
+
+        // 3. Post-Commit Side-Effects: invalidate WP object caches and update tournament/season registries strictly AFTER COMMIT
+        foreach ( $cache_keys as $ck ) {
+            wp_cache_delete( $ck, 'options' );
+        }
+        wp_cache_delete( 'alloptions', 'options' );
+
+        foreach ( array_keys( $target_slugs ) as $t_name ) {
+            unset( $tournaments[ $t_name ] );
+        }
 
         update_option( 'sywat_tournaments_list', $tournaments, false );
         wp_cache_delete( 'sywat_tournaments_list', 'options' );
