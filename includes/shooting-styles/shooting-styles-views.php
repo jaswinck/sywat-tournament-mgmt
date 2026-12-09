@@ -3,9 +3,9 @@
  * Sub-Module: Shooting Styles & Divisions Administration Views Renderer
  * Path: includes/shooting-styles/shooting-styles-views.php
  * Description: Renders the [sywat_shooting_styles] Administration GUI with card-docked tabs, one-click Move Up / Move Down row reordering, standardized button icons, and modal editors for managing NFAA shooting styles, division/age restriction & force-override rules, and age divisions without code edits.
- * Compliance: Zero inline style attributes, zero embedded scripts, native modal close controls, accessible inline SVGs (aria-hidden="true"), theme-proof code spans, delegated data-sywat-action attributes.
+ * Compliance: Pure view renderer — gated by Roles Manager manage_shooting_styles capability (sywat_can_manage_shooting_styles()), balanced ob_start()/ob_get_clean() output buffering, zero view-level script enqueues, zero inline style attributes, zero embedded scripts, native modal close controls, accessible inline SVGs (aria-hidden="true"), delegated data-sywat-action attributes, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.2.1
+ * Version: 1.2.2
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,18 +19,18 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 if ( ! function_exists( 'render_sywat_shooting_styles_app' ) ) {
     function render_sywat_shooting_styles_app() {
-        if ( ! is_user_logged_in() || ! function_exists( 'sywat_can_manage_seasons' ) || ! sywat_can_manage_seasons() ) {
-            return '<div class="sywat-alert sywat-alert-danger">Access denied. TFAA Leadership privileges are required to manage shooting styles and divisions.</div>';
+        $can_manage_styles = function_exists( 'sywat_can_manage_shooting_styles' )
+            ? sywat_can_manage_shooting_styles()
+            : ( function_exists( 'sywat_can_manage_seasons' ) && sywat_can_manage_seasons() );
+
+        if ( ! is_user_logged_in() || ! $can_manage_styles ) {
+            return '<div class="sywat-alert sywat-alert-danger">Access denied. Permission to manage shooting styles and divisions is required.</div>';
         }
 
         if ( ! defined( 'DONOTCACHEPAGE' ) ) {
             define( 'DONOTCACHEPAGE', true );
         }
         nocache_headers();
-
-        if ( function_exists( 'sywat_enqueue_shooting_styles_scripts' ) ) {
-            sywat_enqueue_shooting_styles_scripts();
-        }
 
         $notice = function_exists( 'sywat_shooting_styles_handle_post_actions' )
             ? sywat_shooting_styles_handle_post_actions()
@@ -49,6 +49,8 @@ if ( ! function_exists( 'render_sywat_shooting_styles_app' ) ) {
         $styles    = function_exists( 'sywat_get_shooting_styles' ) ? sywat_get_shooting_styles( true ) : array();
         $divisions = function_exists( 'sywat_get_division_records' ) ? sywat_get_division_records( true ) : array();
         $div_names = function_exists( 'sywat_shooting_styles_get_divisions' ) ? sywat_shooting_styles_get_divisions( true ) : array();
+
+        ob_start();
         ?>
         <div class="sywat-wrap">
             <?php echo $notice; ?>
