@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - System Core Foundations
    Path: assets/css/sywat-core.css
-   Version: 7.7.0
+   Version: 7.7.1
    ========================================================================== */
 
 :root {
@@ -21,9 +21,29 @@
     --sywat-border: var(--tfaa-border, #cbd5e1);
     --sywat-border-light: var(--tfaa-border-light, #e2e8f0);
     --sywat-border-strong: var(--tfaa-border-strong, #94a3b8);
+    --sywat-surface: var(--tfaa-surface, #ffffff);
     --sywat-surface-alt: var(--tfaa-surface-alt, #f8fafc);
     --sywat-surface-muted: var(--tfaa-surface-muted, #f1f5f9);
     --sywat-font-body: var(--tfaa-font-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif);
+    --sywat-z-tab-active: 2;
+
+    /* Semantic Status & Alert Tokens (Themeable via --tfaa-status-*) */
+    --sywat-status-info-bg: var(--tfaa-status-info-bg, #d1ecf1);
+    --sywat-status-info-text: var(--tfaa-status-info-text, #0c5460);
+    --sywat-status-info-border: var(--tfaa-status-info-border, #bee5eb);
+    --sywat-status-warning-bg: var(--tfaa-status-warning-bg, #fff3cd);
+    --sywat-status-warning-text: var(--tfaa-status-warning-text, #856404);
+    --sywat-status-warning-border: var(--tfaa-status-warning-border, #ffeeba);
+    --sywat-status-draft-bg: var(--tfaa-status-draft-bg, #fef3c7);
+    --sywat-status-draft-text: var(--tfaa-status-draft-text, #b45309);
+    --sywat-status-draft-border: var(--tfaa-status-draft-border, #fde68a);
+    --sywat-status-success-bg: var(--tfaa-status-success-bg, #d4edda);
+    --sywat-status-success-text: var(--tfaa-status-success-text, #155724);
+    --sywat-status-success-accent: var(--tfaa-status-success-accent, #008a20);
+    --sywat-status-success-border: var(--tfaa-status-success-border, #c3e6cb);
+    --sywat-status-danger-bg: var(--tfaa-status-danger-bg, #f8d7da);
+    --sywat-status-danger-text: var(--tfaa-status-danger-text, #721c24);
+    --sywat-status-danger-border: var(--tfaa-status-danger-border, #f5c6cb);
 }
 
 /* Page Resets & Outer Layout Wrappers
@@ -37,7 +57,7 @@ body.sywat-hide-theme-chrome {
 .sywat-wrap,
 .sywat-app {
     font-family: var(--sywat-font-body);
-    color: #2c3338;
+    color: var(--sywat-text);
     max-width: 1200px;
     margin: 0 auto;
     padding: 0 16px;
@@ -86,7 +106,7 @@ body.sywat-hide-theme-chrome #page-container {
 /* Master Card Containers */
 .sywat-card,
 .sywat-shop-card {
-    background: #ffffff;
+    background: var(--sywat-surface);
     border: 1px solid var(--sywat-border);
     border-radius: 8px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
@@ -100,7 +120,7 @@ body.sywat-hide-theme-chrome #page-container {
 .sywat-login-card {
     max-width: 420px;
     margin: 30px auto 40px auto !important;
-    background: #ffffff;
+    background: var(--sywat-surface);
     border: 1px solid var(--sywat-border);
     border-radius: 8px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
@@ -142,7 +162,7 @@ body.sywat-hide-theme-chrome #page-container {
 .sywat-login-card > h3 {
     font-size: 17px !important;
     font-weight: 700 !important;
-    color: #ffffff !important;
+    color: var(--sywat-surface) !important;
     margin: 0 0 16px 0 !important;
     padding: 0 !important;
     line-height: 1.2 !important;
@@ -198,7 +218,7 @@ body.sywat-hide-theme-chrome #page-container {
 .sywat-login-card input[type="password"]:focus,
 .sywat-login-card input[type="email"]:focus {
     border-color: var(--sywat-primary) !important;
-    background-color: #ffffff !important;
+    background-color: var(--sywat-surface) !important;
     box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.2) !important;
     outline: none !important;
 }
@@ -255,7 +275,7 @@ body.sywat-hide-theme-chrome #page-container {
     height: 42px !important;
     background-color: var(--sywat-primary) !important;
     border: 1px solid var(--sywat-primary-dark) !important;
-    color: #ffffff !important;
+    color: var(--sywat-surface) !important;
     font-weight: 700 !important;
     font-size: 14px !important;
     border-radius: 4px !important;
@@ -271,7 +291,7 @@ body.sywat-hide-theme-chrome #page-container {
 .sywat-login-card button[type="submit"]:hover,
 .sywat-login-card .sywat-btn-primary:hover {
     background-color: var(--sywat-primary-dark) !important;
-    border-color: #075985 !important;
+    border-color: var(--sywat-primary-dark) !important;
 }
 
 .sywat-login-card .sywat-login-footer,
@@ -306,7 +326,7 @@ body.sywat-hide-theme-chrome #page-container {
     border: 1px solid var(--sywat-navy);
     border-bottom: none;
     position: relative;
-    z-index: 2;
+    z-index: var(--sywat-z-tab-active);
 }
 
 .sywat-nav-tabs-toggle {
@@ -330,12 +350,12 @@ body.sywat-hide-theme-chrome #page-container {
 }
 
 .sywat-tab-item:hover {
-    color: #ffffff;
+    color: var(--sywat-surface);
     background-color: rgba(255, 255, 255, 0.08);
 }
 
 .sywat-tab-item.active {
-    background: #ffffff;
+    background: var(--sywat-surface);
     color: var(--sywat-navy);
     box-shadow: 0 -1px 3px rgba(0, 0, 0, 0.1);
     margin-bottom: 0;
@@ -382,7 +402,7 @@ body.sywat-hide-theme-chrome #page-container {
 }
 
 .sywat-empty-state-notice {
-    color: #646970;
+    color: var(--sywat-text-subtle);
     font-style: italic;
     padding: 20px 0;
 }
@@ -461,7 +481,7 @@ body.sywat-hide-theme-chrome #page-container {
     font-family: inherit;
     font-size: 13px;
     color: var(--sywat-navy-soft);
-    background-color: #ffffff;
+    background-color: var(--sywat-surface);
     border: 1px solid var(--sywat-border);
     border-radius: 4px;
     padding: 8px 12px;
@@ -558,10 +578,10 @@ body.sywat-hide-theme-chrome #page-container {
     vertical-align: middle;
 }
 
-.sywat-badge-prereg { background-color: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
-.sywat-badge-walkin { background-color: #fff3cd; color: #856404; border: 1px solid #ffeeba; }
-.sywat-badge-open   { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
-.sywat-badge-full   { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+.sywat-badge-prereg { background-color: var(--sywat-status-info-bg); color: var(--sywat-status-info-text); border: 1px solid var(--sywat-status-info-border); }
+.sywat-badge-walkin { background-color: var(--sywat-status-warning-bg); color: var(--sywat-status-warning-text); border: 1px solid var(--sywat-status-warning-border); }
+.sywat-badge-open   { background-color: var(--sywat-status-success-bg); color: var(--sywat-status-success-text); border: 1px solid var(--sywat-status-success-border); }
+.sywat-badge-full   { background-color: var(--sywat-status-danger-bg); color: var(--sywat-status-danger-text); border: 1px solid var(--sywat-status-danger-border); }
 
 .sywat-save-status {
     font-size: 11px;
@@ -577,16 +597,16 @@ body.sywat-hide-theme-chrome #page-container {
     box-sizing: border-box;
 }
 
-.sywat-status-saved  { color: #008a20; background: #d4edda; border: 1px solid #c3e6cb; }
-.sywat-status-draft  { color: #b45309; background: #fef3c7; border: 1px solid #fde68a; }
-.sywat-status-saving { color: var(--sywat-primary-dark); background: var(--sywat-primary-tint); border: 1px solid #bae6fd; }
-.sywat-status-error  { color: #721c24; background: #f8d7da; border: 1px solid #f5c6cb; }
+.sywat-status-saved  { color: var(--sywat-status-success-accent); background: var(--sywat-status-success-bg); border: 1px solid var(--sywat-status-success-border); }
+.sywat-status-draft  { color: var(--sywat-status-draft-text); background: var(--sywat-status-draft-bg); border: 1px solid var(--sywat-status-draft-border); }
+.sywat-status-saving { color: var(--sywat-primary-dark); background: var(--sywat-primary-tint); border: 1px solid var(--sywat-accent); }
+.sywat-status-error  { color: var(--sywat-status-danger-text); background: var(--sywat-status-danger-bg); border: 1px solid var(--sywat-status-danger-border); }
 .sywat-status-locked { color: var(--sywat-text-muted); background: var(--sywat-border-light); border: 1px solid var(--sywat-border); }
 
 .sywat-alert { padding: 10px 15px; border-radius: 4px; margin-bottom: 15px; font-size: 14px; }
-.sywat-alert-success { background-color: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
-.sywat-alert-danger  { background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
-.sywat-alert-info    { background-color: #d1ecf1; color: #0c5460; border: 1px solid #bee5eb; }
+.sywat-alert-success { background-color: var(--sywat-status-success-bg); color: var(--sywat-status-success-text); border: 1px solid var(--sywat-status-success-border); }
+.sywat-alert-danger  { background-color: var(--sywat-status-danger-bg); color: var(--sywat-status-danger-text); border: 1px solid var(--sywat-status-danger-border); }
+.sywat-alert-info    { background-color: var(--sywat-status-info-bg); color: var(--sywat-status-info-text); border: 1px solid var(--sywat-status-info-border); }
 
 .sywat-notice-banner {
     font-size: 12px;
@@ -621,7 +641,7 @@ body.sywat-hide-theme-chrome #page-container {
         padding: 10px 14px;
         margin: 0;
         background-color: var(--sywat-navy);
-        color: #ffffff;
+        color: var(--sywat-surface);
         border: none;
         border-radius: 0;
         box-shadow: none;
@@ -677,12 +697,12 @@ body.sywat-hide-theme-chrome #page-container {
 
     .sywat-nav-tabs.has-mobile-dropdown.is-open .sywat-tab-item:hover {
         background-color: var(--sywat-navy);
-        color: #ffffff;
+        color: var(--sywat-surface);
     }
 
     .sywat-nav-tabs.has-mobile-dropdown.is-open .sywat-tab-item.active {
         background-color: var(--sywat-primary);
-        color: #ffffff;
+        color: var(--sywat-surface);
         box-shadow: none;
     }
 
