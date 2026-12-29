@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - Data Tables & Responsive Scrolling
    Path: assets/css/sywat-tables.css
-   Version: 7.7.3
+   Version: 7.7.4
    ========================================================================== */
 
 /* Header Toolbar Alignments (Lock buttons to bottom baseline, labels flush left) */
@@ -868,20 +868,33 @@
     }
 }
 
-/* Print Engine & Invoice Layout */
-.invoice-box { font-family: Arial, sans-serif; color: #000; width: 100%; max-width: 800px; margin: 0 auto; padding: 10px; box-sizing: border-box; }
-.invoice-title { text-align: center; font-size: 20px; font-weight: bold; margin-bottom: 2px; }
-.invoice-subtitle { text-align: center; font-size: 11px; margin-bottom: 15px; font-style: italic; }
-.invoice-header-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
-.invoice-header-table td { padding: 4px 6px; font-size: 12px; }
-.invoice-header-label { font-weight: bold; width: 28%; white-space: nowrap; }
-.invoice-header-val { background-color: #DAE6F5; border: 1px solid #7092BE; font-weight: bold; padding: 4px 8px; }
-.invoice-fee-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
-.invoice-fee-table th { background-color: var(--sywat-surface-muted); border: 1px solid #000; padding: 6px; font-size: 12px; text-align: left; }
-.invoice-fee-table td { border: 1px solid #000; padding: 6px; font-size: 12px; }
-.blue-shade { background-color: #DAE6F5; font-weight: bold; text-align: right; }
-.invoice-footer { text-align: center; font-size: 11px; margin-top: 15px; line-height: 1.5; }
-.invoice-footer-bold { font-weight: bold; color: var(--sywat-heading); }
+/* Print Engine & Invoice Layout (Strictly Scoped to #sywat_print_area & .sywat-invoice-*) */
+#sywat_print_area .invoice-box,
+.sywat-invoice-box { font-family: var(--sywat-font-body); color: var(--sywat-text); width: 100%; max-width: 800px; margin: 0 auto; padding: 10px; box-sizing: border-box; }
+#sywat_print_area .invoice-title,
+.sywat-invoice-title { text-align: center; font-size: 20px; font-weight: bold; color: var(--sywat-navy); margin-bottom: 2px; }
+#sywat_print_area .invoice-subtitle,
+.sywat-invoice-subtitle { text-align: center; font-size: 11px; color: var(--sywat-text-muted); margin-bottom: 15px; font-style: italic; }
+#sywat_print_area .invoice-header-table,
+.sywat-invoice-header-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
+#sywat_print_area .invoice-header-table td,
+.sywat-invoice-header-table td { padding: 4px 6px; font-size: 12px; }
+#sywat_print_area .invoice-header-label,
+.sywat-invoice-header-label { font-weight: bold; width: 28%; white-space: nowrap; }
+#sywat_print_area .invoice-header-val,
+.sywat-invoice-header-val { background-color: var(--sywat-primary-tint); border: 1px solid var(--sywat-border-strong); font-weight: bold; padding: 4px 8px; }
+#sywat_print_area .invoice-fee-table,
+.sywat-invoice-fee-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
+#sywat_print_area .invoice-fee-table th,
+.sywat-invoice-fee-table th { background-color: var(--sywat-surface-muted); border: 1px solid var(--sywat-navy); padding: 6px; font-size: 12px; text-align: left; }
+#sywat_print_area .invoice-fee-table td,
+.sywat-invoice-fee-table td { border: 1px solid var(--sywat-navy); padding: 6px; font-size: 12px; }
+#sywat_print_area .blue-shade,
+.sywat-blue-shade { background-color: var(--sywat-primary-tint); font-weight: bold; text-align: right; }
+#sywat_print_area .invoice-footer,
+.sywat-invoice-footer { text-align: center; font-size: 11px; margin-top: 15px; line-height: 1.5; }
+#sywat_print_area .invoice-footer-bold,
+.sywat-invoice-footer-bold { font-weight: bold; color: var(--sywat-heading); }
 
 @media print {
     .sywat-table-responsive { overflow: visible !important; }
@@ -890,8 +903,13 @@
     .sywat-table.sywat-table-mobile-cards thead { display: table-header-group !important; }
     .sywat-table.sywat-table-mobile-cards tbody { display: table-row-group !important; }
     .sywat-table.sywat-table-mobile-cards tr { display: table-row !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: auto !important; }
-    .sywat-table.sywat-table-mobile-cards td { display: table-cell !important; width: auto !important; border-bottom: 1px solid #f0f0f1 !important; padding: 8px 10px !important; }
+    .sywat-table.sywat-table-mobile-cards td { display: table-cell !important; width: auto !important; border-bottom: 1px solid var(--sywat-border-light) !important; padding: 8px 10px !important; }
     .sywat-table.sywat-table-mobile-cards td::before { content: none !important; }
     .sywat-table thead { display: table-header-group !important; }
-    .invoice-header-val, .invoice-fee-table th, .blue-shade { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    #sywat_print_area .invoice-header-val,
+    #sywat_print_area .invoice-fee-table th,
+    #sywat_print_area .blue-shade,
+    .sywat-invoice-header-val,
+    .sywat-invoice-fee-table th,
+    .sywat-blue-shade { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
