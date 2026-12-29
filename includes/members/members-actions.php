@@ -5,7 +5,7 @@
  * Description: Nonce-verified action processor for member account creation, household sub-profile management, Head of Household swapping, unlinking dependents into unassigned data pools (with autoload = false), transferring standalone primary accounts or linking unassigned pool archers into household rosters (with autoload = false), profile updates, DOB/NFAA meta saving, Gender/Pro selection processing, Roles Manager capability-gated role/shop/board mutations with administrator privilege-escalation protection, automated bi-directional board position role-syncing and board role preservation during profile edits, high-performance protected test data purging with cache/hook suspension and member index transient invalidation, 2-step batch spreadsheet importer persistent file staging, output-buffered AJAX progress chunking endpoints, dynamic archer autocomplete search APIs, live Head of Household autocomplete search APIs, self-service Head of Household profile updates, and DRY protected account hashtable maps.
  * Compliance: Zero visual HTML layout templates, autoload = false on all option writes, omitted closing PHP tag. Returns standardized alert notices and sets preview data globals.
  * Author: SYWAT Archery
- * Version: 5.3.2
+ * Version: 5.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -316,42 +316,74 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
             }
         }
 
-        // 2. PURGE TEST MEMBERS (HIGH-PERFORMANCE PROTECTED BULK RESET WITH CACHE & HOOK SUSPENSION)
+        // 2. PURGE TEST MEMBERS (SET-BASED SQL PROTECTED BULK RESET WITH POST-COMMIT CACHE FLUSH)
         if ( $action === 'purge_test_members' ) {
             if ( ! $can_import_reset ) {
                 return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Access denied. You do not have permission to execute batch data purges.</div>';
             }
 
-            require_once ABSPATH . 'wp-admin/includes/user.php';
             global $wpdb;
 
             $protected_map   = sywat_get_protected_user_map();
             $all_user_ids    = $wpdb->get_col( "SELECT ID FROM {$wpdb->users}" );
-            $deleted_count   = 0;
+            $purge_ids       = array();
             $protected_count = 0;
 
             if ( ! empty( $all_user_ids ) ) {
-                wp_suspend_cache_invalidation( true );
-                remove_all_actions( 'delete_user' );
-                remove_all_actions( 'deleted_user' );
-
-                $wpdb->query( 'START TRANSACTION' );
-
                 foreach ( $all_user_ids as $uid_raw ) {
                     $uid = intval( $uid_raw );
-
-                    if ( isset( $protected_map[ $uid ] ) ) {
-                        $protected_count++;
+                    if ( $uid <= 0 ) {
                         continue;
                     }
-
-                    if ( wp_delete_user( $uid ) ) {
-                        $deleted_count++;
+                    if ( isset( $protected_map[ $uid ] ) ) {
+                        $protected_count++;
+                    } else {
+                        $purge_ids[] = $uid;
                     }
+                }
+            }
+
+            $deleted_count = 0;
+            if ( ! empty( $purge_ids ) ) {
+                $wpdb->query( 'START TRANSACTION' );
+                $tx_failed = false;
+
+                foreach ( array_chunk( $purge_ids, 250 ) as $id_chunk ) {
+                    $in_placeholders = implode( ', ', array_fill( 0, count( $id_chunk ), '%d' ) );
+
+                    $meta_res = $wpdb->query(
+                        $wpdb->prepare(
+                            "DELETE FROM {$wpdb->usermeta} WHERE user_id IN ({$in_placeholders})",
+                            $id_chunk
+                        )
+                    );
+                    if ( false === $meta_res ) {
+                        $tx_failed = true;
+                        break;
+                    }
+
+                    $user_res = $wpdb->query(
+                        $wpdb->prepare(
+                            "DELETE FROM {$wpdb->users} WHERE ID IN ({$in_placeholders})",
+                            $id_chunk
+                        )
+                    );
+                    if ( false === $user_res ) {
+                        $tx_failed = true;
+                        break;
+                    }
+
+                    $deleted_count += intval( $user_res );
+                }
+
+                if ( $tx_failed ) {
+                    $wpdb->query( 'ROLLBACK' );
+                    return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">Database error while purging test member accounts. No changes were committed.</div>';
                 }
 
                 $wpdb->query( 'COMMIT' );
-                wp_suspend_cache_invalidation( false );
+
+                // Post-Commit Side-Effects: flush object cache and directory transient strictly AFTER COMMIT
                 wp_cache_flush();
                 delete_transient( 'sywat_member_directory_index_cache' );
             }
@@ -583,7 +615,6 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                     if ( $pw_val !== true ) {
                         return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $pw_val ) . '</div>';
                     }
-                    wp_set_password( $new_pw, $user_id );
                 }
 
                 if ( empty( $email ) || ! is_email( $email ) ) {
@@ -605,6 +636,10 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
 
                 if ( is_wp_error( $updated_uid ) ) {
                     return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $updated_uid->get_error_message() ) . '</div>';
+                }
+
+                if ( ! empty( $new_pw ) ) {
+                    wp_set_password( $new_pw, $user_id );
                 }
 
                 if ( function_exists( 'sywat_get_user_system_id' ) ) {
@@ -707,16 +742,28 @@ if ( ! function_exists( 'sywat_handle_member_post_actions' ) ) {
                 if ( $pw_val !== true ) {
                     return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $pw_val ) . '</div>';
                 }
-                wp_set_password( $new_pw, $user_id );
             }
 
-            wp_update_user( array(
+            $existing_email_uid = email_exists( $email );
+            if ( $existing_email_uid && intval( $existing_email_uid ) !== $user_id ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">An account with email address "' . esc_html( $email ) . '" already exists.</div>';
+            }
+
+            $updated_uid = wp_update_user( array(
                 'ID'           => $user_id,
                 'first_name'   => $first_name,
                 'last_name'    => $last_name,
                 'display_name' => $first_name . ' ' . $last_name,
                 'user_email'   => $email,
             ) );
+
+            if ( is_wp_error( $updated_uid ) ) {
+                return '<div id="sywat-notice" class="sywat-alert sywat-alert-danger">' . esc_html( $updated_uid->get_error_message() ) . '</div>';
+            }
+
+            if ( ! empty( $new_pw ) ) {
+                wp_set_password( $new_pw, $user_id );
+            }
 
             update_user_meta( $user_id, 'sywat_nfaa_number', $nfaa_number );
             update_user_meta( $user_id, 'sywat_tfaa_number', $nfaa_number );
@@ -1016,22 +1063,62 @@ if ( ! function_exists( 'sywat_ajax_search_head_of_households' ) ) {
             wp_send_json_success( array() );
         }
 
-        $results = array();
-        $members = function_exists( 'sywat_get_all_tfaa_members' ) ? sywat_get_all_tfaa_members() : array();
+        global $wpdb;
 
-        if ( is_array( $members ) ) {
-            foreach ( $members as $m ) {
-                if ( ! $m instanceof WP_User ) continue;
-                $nfaa_id     = get_user_meta( $m->ID, 'sywat_nfaa_number', true );
-                $search_blob = strtolower( $m->display_name . ' ' . $m->user_email . ' ' . $m->first_name . ' ' . $m->last_name . ' ' . $nfaa_id );
+        $results       = array();
+        $allowed_roles = array(
+            'tfaa_member', 'tfaa_president', 'tfaa_vice_president', 'tfaa_treasurer',
+            'tfaa_secretary', 'tfaa_tournament_director', 'tfaa_social_media_director',
+            'tfaa_webmaster', 'tfaa_field_governor', 'sywat_shop_manager',
+            'sywat_shop_user', 'administrator',
+        );
 
-                if ( stripos( $search_blob, strtolower( $term ) ) !== false ) {
+        $user_rows = $wpdb->get_results( "SELECT ID, display_name, user_email FROM {$wpdb->users} ORDER BY display_name ASC" );
+        $cap_key   = $wpdb->prefix . 'capabilities';
+        $meta_rows = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT user_id, meta_key, meta_value FROM {$wpdb->usermeta} WHERE meta_key IN (%s, 'first_name', 'last_name', 'sywat_nfaa_number', 'sywat_tfaa_number')",
+                $cap_key
+            )
+        );
+
+        $meta_map = array();
+        if ( ! empty( $meta_rows ) ) {
+            foreach ( $meta_rows as $mr ) {
+                $meta_map[ intval( $mr->user_id ) ][ (string) $mr->meta_key ] = (string) $mr->meta_value;
+            }
+        }
+
+        $term_lower = strtolower( $term );
+
+        if ( ! empty( $user_rows ) ) {
+            foreach ( $user_rows as $u_row ) {
+                $uid   = intval( $u_row->ID );
+                $umeta = isset( $meta_map[ $uid ] ) ? $meta_map[ $uid ] : array();
+                $caps  = isset( $umeta[ $cap_key ] ) ? maybe_unserialize( $umeta[ $cap_key ] ) : array();
+
+                if ( ! is_array( $caps ) || empty( array_intersect( $allowed_roles, array_keys( array_filter( $caps ) ) ) ) ) {
+                    continue;
+                }
+
+                $first_name = isset( $umeta['first_name'] ) ? $umeta['first_name'] : '';
+                $last_name  = isset( $umeta['last_name'] ) ? $umeta['last_name'] : '';
+                $nfaa_id    = ! empty( $umeta['sywat_nfaa_number'] )
+                    ? $umeta['sywat_nfaa_number']
+                    : ( isset( $umeta['sywat_tfaa_number'] ) ? $umeta['sywat_tfaa_number'] : '' );
+
+                $search_blob = strtolower( $u_row->display_name . ' ' . $u_row->user_email . ' ' . $first_name . ' ' . $last_name . ' ' . $nfaa_id );
+
+                if ( strpos( $search_blob, $term_lower ) !== false ) {
                     $results[] = array(
-                        'user_id'      => intval( $m->ID ),
-                        'display_name' => $m->display_name,
-                        'email'        => $m->user_email,
-                        'nfaa_number'  => ! empty( $nfaa_id ) ? $nfaa_id : 'No NFAA ID',
+                        'user_id'      => $uid,
+                        'display_name' => $u_row->display_name,
+                        'email'        => $u_row->user_email,
+                        'nfaa_number'  => $nfaa_id !== '' ? $nfaa_id : 'No NFAA ID',
                     );
+                    if ( count( $results ) >= 10 ) {
+                        break;
+                    }
                 }
             }
         }
@@ -1116,7 +1203,6 @@ if ( ! function_exists( 'sywat_ajax_purge_test_members_chunk' ) ) {
             wp_send_json_error( array( 'message' => 'Access denied. You do not have permission to execute batch data purges.' ) );
         }
 
-        require_once ABSPATH . 'wp-admin/includes/user.php';
         global $wpdb;
 
         $user_id     = get_current_user_id();
@@ -1186,23 +1272,40 @@ if ( ! function_exists( 'sywat_ajax_purge_test_members_chunk' ) ) {
         }
 
         $limit     = 100;
-        $batch_ids = array_splice( $purge_queue, 0, $limit );
+        $batch_ids = array_values( array_filter( array_map( 'intval', array_splice( $purge_queue, 0, $limit ) ) ) );
 
-        wp_suspend_cache_invalidation( true );
-        remove_all_actions( 'delete_user' );
-        remove_all_actions( 'deleted_user' );
-
-        $wpdb->query( 'START TRANSACTION' );
         $chunk_deleted = 0;
+        if ( ! empty( $batch_ids ) ) {
+            $in_placeholders = implode( ', ', array_fill( 0, count( $batch_ids ), '%d' ) );
 
-        foreach ( $batch_ids as $uid ) {
-            if ( wp_delete_user( $uid ) ) {
-                $chunk_deleted++;
+            $wpdb->query( 'START TRANSACTION' );
+
+            $meta_deleted = $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->usermeta} WHERE user_id IN ({$in_placeholders})",
+                    $batch_ids
+                )
+            );
+            $users_deleted = ( false !== $meta_deleted )
+                ? $wpdb->query(
+                    $wpdb->prepare(
+                        "DELETE FROM {$wpdb->users} WHERE ID IN ({$in_placeholders})",
+                        $batch_ids
+                    )
+                )
+                : false;
+
+            if ( false === $meta_deleted || false === $users_deleted ) {
+                $wpdb->query( 'ROLLBACK' );
+                if ( ob_get_length() ) {
+                    ob_clean();
+                }
+                wp_send_json_error( array( 'message' => 'Database error while purging test member chunk. Transaction rolled back.' ) );
             }
-        }
 
-        $wpdb->query( 'COMMIT' );
-        wp_suspend_cache_invalidation( false );
+            $wpdb->query( 'COMMIT' );
+            $chunk_deleted = intval( $users_deleted );
+        }
 
         $new_total_deleted = $total_deleted + $chunk_deleted;
         $remaining         = count( $purge_queue );
