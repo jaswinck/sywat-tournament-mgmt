@@ -3,7 +3,7 @@
  * Plugin Name: SYWAT Archery Manager
  * Plugin URI:  https://ccrstaffshooters.com
  * Description: Unified portal for tournament management, check-in desk, score entry, season tracking, and historical results lookup.
- * Version:     7.9.2
+ * Version:     7.9.3
  * Author:      SYWAT Archery
  * Text Domain: sywat-archery
  */
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Define Plugin Constants
 define( 'SYWAT_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SYWAT_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
-define( 'SYWAT_PLUGIN_VERSION', '7.9.2' );
+define( 'SYWAT_PLUGIN_VERSION', '7.9.3' );
 
 // Toggleable Historical TFAA Importer Module (set to false once historical migration is complete)
 if ( ! defined( 'SYWAT_ENABLE_HISTORY_IMPORTER' ) ) {
@@ -27,6 +27,11 @@ require_once SYWAT_PLUGIN_DIR . 'includes/core/class-sywat-permissions.php';
 
 // Trigger automatic role registration and InnoDB registration store provisioning upon plugin activation
 register_activation_hook( __FILE__, 'sywat_archery_activate' );
+/**
+ * Provision custom roles and the InnoDB registration store on plugin activation.
+ *
+ * @return void
+ */
 function sywat_archery_activate() {
     if ( function_exists( 'sywat_register_custom_roles' ) ) {
         sywat_register_custom_roles();
