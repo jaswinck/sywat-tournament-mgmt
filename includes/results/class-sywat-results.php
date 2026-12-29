@@ -2,19 +2,20 @@
 /**
  * Sub-Module: Results & Standings Loader Shell
  * Path: includes/results/class-sywat-results.php
- * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs and loading separated helper, data, and view sub-modules.
+ * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs and loading separated helper, data, action, and view sub-modules.
  * Compliance: Output-buffered shortcode handler, zero HTML emitted at include time, zero inline styles, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 3.9.0
+ * Version: 3.9.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-// Include Sub-Module Files (Helpers -> Data -> Views)
+// Include Sub-Module Files (Helpers -> Data -> Actions -> Views)
 require_once plugin_dir_path( __FILE__ ) . 'results-helpers.php';
 require_once plugin_dir_path( __FILE__ ) . 'results-data.php';
+require_once plugin_dir_path( __FILE__ ) . 'results-actions.php';
 require_once plugin_dir_path( __FILE__ ) . 'results-standings.php';
 require_once plugin_dir_path( __FILE__ ) . 'results-tournaments.php';
 
