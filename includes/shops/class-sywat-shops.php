@@ -2,10 +2,10 @@
 /**
  * Module: Shop Management & Multi-Tenant Permissions Controller Shell
  * Path: includes/shops/class-sywat-shops.php
- * Description: Main controller shell loading shops-data.php, shops-helpers.php, shops-actions.php, shops-views.php, and shops-public-views.php in strict dependency order, conditionally enqueueing sywat-shops-js via SYWAT_PLUGIN_URL and SYWAT_PLUGIN_VERSION, and binding WP Admin User Profile (Users > Edit User) shop-assignment hooks gated by Roles Manager capabilities.
- * Compliance: Pure controller layer — zero HTML echo at file-include time, conditional front-end script enqueueing via sywat_should_load_module_assets(), Roles Manager capability delegation, omitted closing PHP tag.
+ * Description: Main controller shell loading shops-data.php, shops-helpers.php, shops-actions.php, shops-views.php, and shops-public-views.php in strict dependency order, conditionally enqueueing sywat-shops-js strictly via SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION, and binding WP Admin User Profile (Users > Edit User) shop-assignment hooks gated by Roles Manager capabilities.
+ * Compliance: Pure controller layer — zero HTML echo at file-include time, conditional front-end script enqueueing via sywat_should_load_module_assets(), strict SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION asset registration, Roles Manager capability delegation, omitted closing PHP tag.
  * Author: SYWAT Archery / TFAA
- * Version: 3.1.0
+ * Version: 3.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,36 +19,41 @@ require_once plugin_dir_path( __FILE__ ) . 'shops-actions.php';
 require_once plugin_dir_path( __FILE__ ) . 'shops-views.php';
 require_once plugin_dir_path( __FILE__ ) . 'shops-public-views.php';
 
-/**
- * Conditionally enqueue the Shops & Clubs JavaScript controller on SYWAT plugin pages.
- * Uses SYWAT_PLUGIN_URL and SYWAT_PLUGIN_VERSION and loads in the footer with zero jQuery dependency.
- *
- * @return void
- */
 if ( ! function_exists( 'sywat_enqueue_shops_scripts' ) ) {
+    /**
+     * Conditionally enqueue the Shops & Clubs JavaScript controller on SYWAT plugin pages.
+     * Strictly uses SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION and loads in the footer
+     * with zero jQuery dependency.
+     *
+     * @return void
+     */
     function sywat_enqueue_shops_scripts() {
         if ( ! function_exists( 'sywat_should_load_module_assets' ) || ! sywat_should_load_module_assets() ) {
             return;
         }
 
-        $js_url = defined( 'SYWAT_PLUGIN_URL' )
-            ? SYWAT_PLUGIN_URL . 'assets/js/sywat-shops.js'
-            : plugin_dir_url( dirname( __DIR__ ) ) . 'assets/js/sywat-shops.js';
-        $ver    = defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '7.9.1';
+        if ( ! defined( 'SYWAT_PLUGIN_URL' ) || ! defined( 'SYWAT_PLUGIN_DIR' ) || ! defined( 'SYWAT_PLUGIN_VERSION' ) ) {
+            return;
+        }
 
-        wp_enqueue_script( 'sywat-shops-js', $js_url, array(), $ver, true );
+        $js_rel  = 'assets/js/sywat-shops.js';
+        $js_path = SYWAT_PLUGIN_DIR . $js_rel;
+        $js_url  = SYWAT_PLUGIN_URL . $js_rel;
+        $js_ver  = file_exists( $js_path ) ? filemtime( $js_path ) : SYWAT_PLUGIN_VERSION;
+
+        wp_enqueue_script( 'sywat-shops-js', $js_url, array(), $js_ver, true );
     }
 }
 add_action( 'wp_enqueue_scripts', 'sywat_enqueue_shops_scripts' );
 
-/**
- * Render the SYWAT Shop / Club Assignment field on WP Admin User Profile screens (Users > Edit User).
- * Strictly runs in wp-admin on native WordPress profile hooks, gated by Roles Manager capabilities.
- *
- * @param WP_User $user Target user object being edited.
- * @return void
- */
 if ( ! function_exists( 'sywat_render_user_profile_shop_field' ) ) {
+    /**
+     * Render the SYWAT Shop / Club Assignment field on WP Admin User Profile screens (Users > Edit User).
+     * Strictly runs in wp-admin on native WordPress profile hooks, gated by Roles Manager capabilities.
+     *
+     * @param WP_User $user Target user object being edited.
+     * @return void
+     */
     function sywat_render_user_profile_shop_field( $user ) {
         $can_assign = ( function_exists( 'sywat_can_manage_all_shops' ) && sywat_can_manage_all_shops() )
                    || ( function_exists( 'sywat_can_assign_member_roles' ) && sywat_can_assign_member_roles() )
@@ -84,13 +89,13 @@ if ( ! function_exists( 'sywat_render_user_profile_shop_field' ) ) {
 add_action( 'show_user_profile', 'sywat_render_user_profile_shop_field' );
 add_action( 'edit_user_profile', 'sywat_render_user_profile_shop_field' );
 
-/**
- * Persist the canonical SYWAT Shop / Club Assignment when saving a WP Admin User Profile.
- *
- * @param int $user_id Target WordPress user ID being updated.
- * @return void
- */
 if ( ! function_exists( 'sywat_save_user_profile_shop_field' ) ) {
+    /**
+     * Persist the canonical SYWAT Shop / Club Assignment when saving a WP Admin User Profile.
+     *
+     * @param int $user_id Target WordPress user ID being updated.
+     * @return void
+     */
     function sywat_save_user_profile_shop_field( $user_id ) {
         $can_assign = ( function_exists( 'sywat_can_manage_all_shops' ) && sywat_can_manage_all_shops() )
                    || ( function_exists( 'sywat_can_assign_member_roles' ) && sywat_can_assign_member_roles() )
