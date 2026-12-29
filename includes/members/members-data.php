@@ -1188,13 +1188,3 @@ if ( ! function_exists( 'sywat_promote_dependent_to_primary' ) ) {
         return $new_user_id;
     }
 }
-
-/**
- * Fallback wrapper for sywat_resolve_archer_intake_profile() when loaded outside the main plugin bootstrap.
- * Primary implementation resides in includes/common/sywat-archer-identity-helpers.php.
- *
- * @param string $archer_name     Archer full name.
- * @param string $tournament_date Optional YYYY-MM-DD tournament start date.
- * @param array  $contact_hints   Optional hints ('email', 'phone').
- * @return array                  Standardized resolved shooter profile array.
- */
