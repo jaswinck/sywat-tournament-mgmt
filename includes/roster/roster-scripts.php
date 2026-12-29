@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Archer Roster Client Scripts Enqueuer
  * Path: includes/roster/roster-scripts.php
- * Description: Enqueues the Roster Management client controller and shared Shooting Styles rule engine, localizing line-scoped family groups, database-configured age divisions, and active tournament pricing/round profiles.
- * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, omitted closing PHP tag.
+ * Description: Conditionally enqueues the Roster Management client controller and shared Shooting Styles rule engine on SYWAT shortcode pages, localizing line-scoped family groups, database-configured age divisions, and active tournament pricing/round profiles.
+ * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, conditional front-end loading via sywat_should_load_module_assets(), strict SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION asset registration, jQuery-free footer enqueue, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.1.0
+ * Version: 7.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -22,6 +22,14 @@ if ( ! function_exists( 'sywat_render_roster_scripts' ) ) {
      * @return void
      */
     function sywat_render_roster_scripts( $existing_families_by_line = array(), $selected_tournament = '' ) {
+        if ( ! function_exists( 'sywat_should_load_module_assets' ) || ! sywat_should_load_module_assets() ) {
+            return;
+        }
+
+        if ( ! defined( 'SYWAT_PLUGIN_URL' ) || ! defined( 'SYWAT_PLUGIN_DIR' ) || ! defined( 'SYWAT_PLUGIN_VERSION' ) ) {
+            return;
+        }
+
         // Ensure shared Shooting Styles & Division Rule controller is enqueued first
         if ( function_exists( 'sywat_enqueue_shooting_styles_scripts' ) ) {
             sywat_enqueue_shooting_styles_scripts();
@@ -77,24 +85,26 @@ if ( ! function_exists( 'sywat_render_roster_scripts' ) ) {
             }
         }
 
-        // Determine script URL relative to plugin root
-        $js_url = defined( 'SYWAT_PLUGIN_URL' )
-            ? SYWAT_PLUGIN_URL . 'assets/js/sywat-roster.js'
-            : plugins_url( '../../assets/js/sywat-roster.js', __FILE__ );
-
-        $version = defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '7.1.0';
+        $js_rel  = 'assets/js/sywat-roster.js';
+        $js_path = SYWAT_PLUGIN_DIR . $js_rel;
+        $js_url  = SYWAT_PLUGIN_URL . $js_rel;
+        $js_ver  = file_exists( $js_path ) ? filemtime( $js_path ) : SYWAT_PLUGIN_VERSION;
         $deps    = wp_script_is( 'sywat-shooting-styles-js', 'registered' ) ? array( 'sywat-shooting-styles-js' ) : array();
 
         // Enqueue external JavaScript file
-        wp_enqueue_script( 'sywat-roster-js', $js_url, $deps, $version, true );
+        wp_enqueue_script( 'sywat-roster-js', $js_url, $deps, $js_ver, true );
 
         // Localize line-scoped family groups, age divisions, and pricing profiles to window.sywatRosterData
-        wp_localize_script( 'sywat-roster-js', 'sywatRosterData', array(
-            'tournamentName'         => $tournament_name,
-            'defaultProfile'         => $default_prof_key,
-            'profiles'               => $t_profiles,
-            'existingFamiliesByLine' => is_array( $existing_families_by_line ) ? $existing_families_by_line : array(),
-            'divisions'              => $divisions_payload,
-        ) );
+        wp_localize_script(
+            'sywat-roster-js',
+            'sywatRosterData',
+            array(
+                'tournamentName'         => $tournament_name,
+                'defaultProfile'         => $default_prof_key,
+                'profiles'               => $t_profiles,
+                'existingFamiliesByLine' => is_array( $existing_families_by_line ) ? $existing_families_by_line : array(),
+                'divisions'              => $divisions_payload,
+            )
+        );
     }
 }
