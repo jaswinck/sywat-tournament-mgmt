@@ -2,17 +2,17 @@
 /**
  * Sub-Module: Member Management Loader Shell
  * Path: includes/members/class-sywat-members.php
- * Description: Main loader binding public/admin shortcode [sywat_members], registering sub-module data engines, helper utilities, action processors, and modals, and enqueuing sub-module assets with Roles Manager capability checks.
- * Compliance: Registers script hooks for external JS asset loading using SYWAT_PLUGIN_URL and filemtime(). Requires data layer separation. Omitted closing PHP tag.
+ * Description: Main controller shell binding the [sywat_members] shortcode, requiring sub-module data engines, helper utilities, action processors, views, and modals in strict dependency order, and conditionally enqueueing and localizing sub-module JavaScript assets on SYWAT plugin pages with Roles Manager capability checks.
+ * Compliance: Pure controller shell — zero output at include time, strict SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION asset registration, localized admin-ajax.php endpoint and nonce, conditional front-end loading via sywat_should_load_module_assets(), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 4.2.0
+ * Version: 4.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-// Require Sub-Module Files
+// Require Sub-Module Files in Strict Dependency Order (Data -> Helpers -> Actions -> Views -> Modals)
 require_once plugin_dir_path( __FILE__ ) . 'members-data.php';
 require_once plugin_dir_path( __FILE__ ) . 'members-helpers.php';
 require_once plugin_dir_path( __FILE__ ) . 'members-actions.php';
@@ -20,7 +20,7 @@ require_once plugin_dir_path( __FILE__ ) . 'import/archers-importer.php';
 require_once plugin_dir_path( __FILE__ ) . 'members-views.php';
 require_once plugin_dir_path( __FILE__ ) . 'members-modals.php';
 
-// Temporary POC Sub-Module: TFAA Gender & Pro Status Reconciliation (Remove Post-POC)
+// Temporary Sub-Module: TFAA Member Division, Gender & Pro Status Matcher (Remove Post-Cutover)
 if ( file_exists( plugin_dir_path( __FILE__ ) . 'reconcile/tfaa-reconcile-engine.php' ) ) {
     require_once plugin_dir_path( __FILE__ ) . 'reconcile/tfaa-reconcile-engine.php';
 }
@@ -28,46 +28,59 @@ if ( file_exists( plugin_dir_path( __FILE__ ) . 'reconcile/modal-tfaa-reconcile.
     require_once plugin_dir_path( __FILE__ ) . 'reconcile/modal-tfaa-reconcile.php';
 }
 
-/**
- * Enqueue JavaScript assets for the Member Management sub-module.
- */
 if ( ! function_exists( 'sywat_enqueue_members_assets' ) ) {
+    /**
+     * Conditionally enqueue and localize JavaScript assets for the Member Management sub-module.
+     * Enqueues in the footer only on SYWAT shortcode pages via sywat_should_load_module_assets(),
+     * using SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION with zero jQuery dependency.
+     *
+     * @return void
+     */
     function sywat_enqueue_members_assets() {
         if ( ! function_exists( 'sywat_should_load_module_assets' ) || ! sywat_should_load_module_assets() ) {
             return;
         }
-        $plugin_root_url  = defined( 'SYWAT_PLUGIN_URL' ) ? SYWAT_PLUGIN_URL : plugin_dir_url( dirname( dirname( __FILE__ ) ) );
-        $plugin_root_path = defined( 'SYWAT_PLUGIN_DIR' ) ? SYWAT_PLUGIN_DIR : plugin_dir_path( dirname( dirname( __FILE__ ) ) );
 
-        $js_url  = $plugin_root_url . 'assets/js/sywat-members.js';
-        $js_path = $plugin_root_path . 'assets/js/sywat-members.js';
-        $version = file_exists( $js_path ) ? filemtime( $js_path ) : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '4.2.0' );
+        if ( ! defined( 'SYWAT_PLUGIN_URL' ) || ! defined( 'SYWAT_PLUGIN_DIR' ) || ! defined( 'SYWAT_PLUGIN_VERSION' ) ) {
+            return;
+        }
+
+        $js_rel   = 'assets/js/sywat-members.js';
+        $js_path  = SYWAT_PLUGIN_DIR . $js_rel;
+        $js_url   = SYWAT_PLUGIN_URL . $js_rel;
+        $js_ver   = file_exists( $js_path ) ? filemtime( $js_path ) : SYWAT_PLUGIN_VERSION;
 
         wp_enqueue_script(
             'sywat-members-js',
             $js_url,
             array(),
-            $version,
+            $js_ver,
             true
         );
 
-        // Temporary POC Asset: Enqueue TFAA Reconciliation JS only when the modal is opened (Remove Post-POC)
-        $can_reconcile = function_exists( 'sywat_can_import_reset_members' )
+        wp_localize_script(
+            'sywat-members-js',
+            'sywatMembersData',
+            array(
+                'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+                'nonce'   => wp_create_nonce( 'sywat_desk_action' ),
+            )
+        );
+
+        // Capability-gated TFAA Member Matching controller (ready for zero-reload modal opens)
+        $can_match_members = function_exists( 'sywat_can_import_reset_members' )
             ? sywat_can_import_reset_members()
             : current_user_can( 'administrator' );
 
-        if (
-            $can_reconcile &&
-            isset( $_GET['reconcile_tfaa'] ) &&
-            sanitize_text_field( wp_unslash( $_GET['reconcile_tfaa'] ) ) === '1'
-        ) {
-            $rec_js_path = $plugin_root_path . 'assets/js/sywat-tfaa-reconcile.js';
-            if ( file_exists( $rec_js_path ) ) {
+        if ( $can_match_members ) {
+            $rec_rel  = 'assets/js/sywat-tfaa-reconcile.js';
+            $rec_path = SYWAT_PLUGIN_DIR . $rec_rel;
+            if ( file_exists( $rec_path ) ) {
                 wp_enqueue_script(
                     'sywat-tfaa-reconcile-js',
-                    $plugin_root_url . 'assets/js/sywat-tfaa-reconcile.js',
+                    SYWAT_PLUGIN_URL . $rec_rel,
                     array(),
-                    filemtime( $rec_js_path ),
+                    filemtime( $rec_path ),
                     true
                 );
             }
