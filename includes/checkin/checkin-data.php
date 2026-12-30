@@ -3,9 +3,9 @@
  * Sub-Module: Check-In Desk Data Layer
  * Path: includes/checkin/checkin-data.php
  * Description: Pure data access and raw aggregation layer for the Check-In Desk portal. Excludes historical_import archives and "_hist_" rows from tournament dropdowns, scopes shop history fallback caching (sywat_history_profiles_v2_cache) strictly to actual <18-month tournament competition dates while excluding Guest, No-Show, Cancelled, Waitlist, and retired shooting styles, scopes multi-shop tournament visibility via sywat_can_view_all_shops() and canonical 4-tier sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) resolution (preventing unassigned cross-shop leakage), queries active-tournament registrations via indexed InnoDB queries (sywat_reg_store_get_tournament_records) strictly for the verified scoped tournament, resolves database-configured NFAA shooting styles, age divisions, and tournament pricing/round profiles, defaults the active Shooting Line selection to the first open (non-closed) shooting line when no explicit line filter is requested, and exposes raw family membership, tournament registration datasets, and UTC server_timestamp for live delta sync and formatting by includes/checkin/checkin-helpers.php.
- * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, zero one-time install migrations (isolated in checkin-install.php), shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
+ * Compliance: Pure data layer — zero HTML echo, zero presentation formatting strings, zero POST mutations, zero cross-shop global sywat_current_tournament/sywat_line_config reads, zero one-time install migrations (isolated in checkin-install.php), shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.7.0
+ * Version: 7.8.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -165,9 +165,8 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
         }
 
         $all_tournaments = get_option( 'sywat_tournaments_list', array() );
-        if ( empty( $all_tournaments ) || ! is_array( $all_tournaments ) ) {
-            $single_name     = get_option( 'sywat_current_tournament', 'CCR SYWAT Qualifier' );
-            $all_tournaments = array( $single_name => get_option( 'sywat_line_config', array() ) );
+        if ( ! is_array( $all_tournaments ) ) {
+            $all_tournaments = array();
         }
 
         $requested_tourn   = isset( $_REQUEST['selected_tournament'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['selected_tournament'] ) ) : '';
@@ -268,24 +267,7 @@ if ( ! function_exists( 'sywat_desk_get_data' ) ) {
             }
         }
 
-        // 3. Global active tournament fallback
-        if ( empty( $selected_tournament ) ) {
-            $global_curr = trim( (string) get_option( 'sywat_current_tournament', '' ) );
-            if ( $global_curr !== '' ) {
-                if ( isset( $scoped_raw[ $global_curr ] ) ) {
-                    $selected_tournament = $global_curr;
-                } else {
-                    foreach ( $sorted_keys as $k ) {
-                        if ( strcasecmp( $k, $global_curr ) === 0 ) {
-                            $selected_tournament = $k;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Fallback to nearest upcoming event (user shop first, then overall), else first A–Z
+        // 3. Fallback to nearest upcoming event (user shop first, then overall), else first A–Z
         if ( empty( $selected_tournament ) && ! empty( $sorted_keys ) ) {
             $today_ymd     = current_time( 'Y-m-d' );
             $shop_upcoming = array();
