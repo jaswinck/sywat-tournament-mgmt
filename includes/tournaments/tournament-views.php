@@ -5,7 +5,7 @@
  * Description: Renders the Manage Tournaments & Seasons portal with zero direct get_option() calls or N+1 option loops inside views, canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ), read-only Season selector access for Shop Managers so they can inspect any season with events while keeping admin actions and Create/Import/Delete Tournament controls gated by granular Roles Manager capabilities (sywat_can_create_import_tournaments), single-pass O(R) pre-indexed tournament, line occupancy, and recorded-score counters, live Public Online Registration status indicators, score-gated Season Standings status pills (with the retired Volunteer Hub toggles and Deactivate All Hubs button removed), clickable Waitlist pills, tournament-level Waitlist action buttons, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal).
  * Compliance: Pure view layer — zero output at include time, zero inline style attributes, zero $wpdb/get_option()/get_user_meta() calls, O(R) pre-indexed counters, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.25.0
+ * Version: 7.26.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -285,7 +285,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                     <form method="get" action="<?php echo esc_url( $manage_page_url ); ?>">
                                         <div class="sywat-field-group">
                                             <label for="sywat_select_season">Season:</label>
-                                            <select id="sywat_select_season" name="filter_season" class="sywat-select-season" onchange="this.form.submit();">
+                                            <select id="sywat_select_season" name="filter_season" class="sywat-select-season" data-sywat-action="tourn-submit-season-form">
                                                 <?php foreach ( $seasons as $s_slug => $s_data ) : ?>
                                                     <?php
                                                     $s_name = is_array( $s_data ) && isset( $s_data['name'] ) ? $s_data['name'] : $s_slug;
@@ -316,12 +316,12 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
 
                                 <!-- Global Bulk Sync Tournaments with Configured Results Links (Asynchronous Modal Launch) -->
                                 <?php if ( $can_sync_tfaa ) : ?>
-                                    <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-sync" onclick="sywatOpenTfaaSyncModal()" title="Pull latest scores from TFAA for all tournaments with configured results links">Sync TFAA Scores</button>
+                                    <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-sync" data-sywat-action="tourn-open-tfaa-sync" title="Pull latest scores from TFAA for all tournaments with configured results links">Sync TFAA Scores</button>
                                 <?php endif; ?>
 
                                 <?php if ( $can_create_import_tournaments ) : ?>
-                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-import" onclick="openImportScheduleModal()">Bulk Import Schedule</button>
-                                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="openAddTournamentModal()">Add Tournament</button>
+                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-import" data-sywat-action="tourn-open-import-schedule">Bulk Import Schedule</button>
+                                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" data-sywat-action="tourn-open-add">Add Tournament</button>
                                 <?php endif; ?>
                             </div>
 
@@ -338,7 +338,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                 <?php if ( count( $filter_districts ) > 0 ) : ?>
                                     <div class="sywat-field-group">
                                         <label for="sywat_tournament_district_filter">District:</label>
-                                        <select id="sywat_tournament_district_filter" onchange="sywatApplyTournamentFilters()">
+                                        <select id="sywat_tournament_district_filter" data-sywat-action="tourn-filter-list">
                                             <option value="all">All Districts</option>
                                             <?php foreach ( $filter_districts as $dist ) : ?>
                                                 <option value="<?php echo esc_attr( strtolower( $dist ) ); ?>"><?php echo esc_html( $dist ); ?></option>
@@ -347,15 +347,15 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                     </div>
                                 <?php endif; ?>
 
-                                <input type="text" id="sywat_tournament_search_input" oninput="sywatApplyTournamentFilters()" placeholder="Search events..." autocomplete="off" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }">
+                                <input type="text" id="sywat_tournament_search_input" data-sywat-action="tourn-filter-list" placeholder="Search events..." autocomplete="off">
 
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetTournamentFilters()">Clear</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="tourn-reset-filters">Clear</button>
                             </div>
 
                             <div class="sywat-table-header-actions">
                                 <!-- Push Standings Form -->
                                 <?php if ( $can_push_standings ) : ?>
-                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" onsubmit="return confirm('Are you sure you want to push recorded weekend scores for this season to Season Standings? Tournaments with recorded scores will be published to the public leaderboard.');">
+                                    <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" data-sywat-action="tourn-confirm-submit" data-confirm-message="Are you sure you want to push recorded weekend scores for this season to Season Standings? Tournaments with recorded scores will be published to the public leaderboard.">
                                         <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                         <input type="hidden" name="sywat_action" value="global_push_standings">
                                         <input type="hidden" name="season_slug" value="<?php echo esc_attr( $selected_season ); ?>">
@@ -556,7 +556,7 @@ if ( ! function_exists( 'render_sywat_master_portal' ) ) {
                                                     <a href="?edit_tournament_modal=<?php echo urlencode( $t_name ); ?><?php echo esc_attr( $season_query_suffix ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit sywat-btn-full">Edit Tournament</a>
 
                                                     <?php if ( $can_create_import_tournaments ) : ?>
-                                                        <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to delete \'<?php echo esc_js( $t_name ); ?>\'? This permanently purges all registered archers.');">
+                                                        <form method="post" action="<?php echo esc_url( $manage_base_url ); ?>" class="sywat-table-action-form" data-sywat-action="tourn-confirm-submit" data-confirm-message="<?php echo esc_attr( "Are you sure you want to delete '" . $t_name . "'? This permanently purges all registered archers." ); ?>">
                                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                             <input type="hidden" name="sywat_action" value="delete_tournament">
                                                             <input type="hidden" name="tournament_name" value="<?php echo esc_attr( $t_name ); ?>">
