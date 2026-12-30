@@ -3,9 +3,9 @@
  * Sub-Module: Public Season Standings View
  * Path: includes/results/results-standings.php
  * Description: Renders the public multi-tournament Season Standings leaderboards with archer names formatted as "LastName, FirstName", dual-format live search indexing ("Last, First" and "First Last"), database-ordered division & style filters, class-based visibility toggling, and encoding-safe HTML/JS entities.
- * Compliance: Zero inline style attributes, zero element.style.* mutations, opt-out shielded legacy script block, omitted closing PHP tag.
+ * Compliance: Pure View layer — zero inline style attributes, zero element.style.* mutations, zero embedded <script> blocks (delegated to assets/js/sywat-results.js via data-sywat-action), zero inline JS handlers, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.2.0
+ * Version: 7.3.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -84,8 +84,6 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
             }
             return strcasecmp( $a, $b );
         } );
-
-        $script_optout_attrs = defined( 'SYWAT_SCRIPT_OPTOUT_ATTRS' ) ? SYWAT_SCRIPT_OPTOUT_ATTRS : '';
         ?>
 
         <div class="sywat-public-card">
@@ -101,7 +99,7 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <form method="get" id="sywat_season_form" class="sywat-header-inline-select">
                     <input type="hidden" name="view" value="standings">
                     <label for="sywat_season_select"><strong>Season:</strong></label>
-                    <select name="season" id="sywat_season_select" onchange="this.form.submit()">
+                    <select name="season" id="sywat_season_select" data-sywat-action="results-submit-form">
                         <?php foreach ( $seasons as $slug => $s ) : ?>
                             <option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $selected_season_slug, $slug ); ?>>
                                 <?php echo esc_html( $s['name'] ); ?> (<?php echo esc_html( ucfirst( $s['status'] ) ); ?>)
@@ -116,7 +114,7 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <!-- 1. Division Filter -->
                 <div class="sywat-field-group">
                     <label for="sywat_standings_filter_div">Division</label>
-                    <select id="sywat_standings_filter_div" onchange="sywatApplyStandingsFilters()">
+                    <select id="sywat_standings_filter_div" data-sywat-action="results-standings-filter">
                         <option value="all">All Divisions</option>
                         <?php foreach ( $all_divisions as $d_slug => $d_label ) : ?>
                             <option value="<?php echo esc_attr( $d_slug ); ?>"><?php echo esc_html( $d_label ); ?></option>
@@ -127,7 +125,7 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <!-- 2. Gender Filter -->
                 <div class="sywat-field-group">
                     <label for="sywat_standings_filter_gen">Gender</label>
-                    <select id="sywat_standings_filter_gen" onchange="sywatApplyStandingsFilters()">
+                    <select id="sywat_standings_filter_gen" data-sywat-action="results-standings-filter">
                         <option value="all">All Genders</option>
                         <option value="male">Male</option>
                         <option value="female">Female</option>
@@ -137,7 +135,7 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <!-- 3. Style Filter -->
                 <div class="sywat-field-group">
                     <label for="sywat_standings_filter_style">Style</label>
-                    <select id="sywat_standings_filter_style" onchange="sywatApplyStandingsFilters()">
+                    <select id="sywat_standings_filter_style" data-sywat-action="results-standings-filter">
                         <option value="all">All Styles</option>
                         <?php foreach ( $all_styles as $st_slug => $st_label ) : ?>
                             <option value="<?php echo esc_attr( $st_slug ); ?>"><?php echo esc_html( $st_label ); ?></option>
@@ -149,8 +147,8 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <div class="sywat-field-group">
                     <label for="sywat_standings_search">Search Archer</label>
                     <div class="sywat-search-input-wrapper">
-                        <input type="text" id="sywat_standings_search" oninput="sywatApplyStandingsFilters()" placeholder="Type archer name...">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetStandingsFilters()">Reset Filters</button>
+                        <input type="text" id="sywat_standings_search" data-sywat-action="results-standings-filter" placeholder="Type archer name...">
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="results-standings-reset">Reset Filters</button>
                     </div>
                 </div>
             </div>
@@ -242,82 +240,6 @@ if ( ! function_exists( 'sywat_render_public_season_standings' ) ) {
                 <?php endforeach; ?>
             <?php endif; ?>
         </div>
-
-        <script <?php echo $script_optout_attrs; ?>>
-        function sywatApplyStandingsFilters() {
-            const divFilter    = document.getElementById('sywat_standings_filter_div').value.toLowerCase().trim();
-            const genFilter    = document.getElementById('sywat_standings_filter_gen').value.toLowerCase().trim();
-            const styleFilter  = document.getElementById('sywat_standings_filter_style').value.toLowerCase().trim();
-            const searchFilter = document.getElementById('sywat_standings_search').value.toLowerCase().trim();
-
-            const cards = document.querySelectorAll('.sywat-div-gen-card');
-
-            let totalCount   = 0;
-            let visibleCount = 0;
-
-            cards.forEach(function(card) {
-                const cardDiv = (card.getAttribute('data-division') || '').toLowerCase().trim();
-                const cardGen = (card.getAttribute('data-gender') || '').toLowerCase().trim();
-
-                const divMatch = (divFilter === 'all' || cardDiv === divFilter);
-                const genMatch = (genFilter === 'all' || cardGen === genFilter);
-
-                let cardHasVisibleBlock = false;
-                const styleBlocks = card.querySelectorAll('.sywat-style-block');
-
-                styleBlocks.forEach(function(block) {
-                    const blockStyle = (block.getAttribute('data-style') || '').toLowerCase().trim();
-                    const styleMatch = (styleFilter === 'all' || blockStyle === styleFilter);
-
-                    let blockHasVisibleRow = false;
-                    const rows = block.querySelectorAll('.sywat-standings-row');
-
-                    rows.forEach(function(row) {
-                        const name        = (row.getAttribute('data-name') || '').toLowerCase();
-                        const searchMatch = (!searchFilter || name.includes(searchFilter));
-
-                        totalCount++;
-
-                        const isRowVisible = (divMatch && genMatch && styleMatch && searchMatch);
-                        row.classList.toggle('sywat-hidden', !isRowVisible);
-
-                        if (isRowVisible) {
-                            blockHasVisibleRow = true;
-                            visibleCount++;
-                        }
-                    });
-
-                    block.classList.toggle('sywat-hidden', !blockHasVisibleRow);
-                    if (blockHasVisibleRow) {
-                        cardHasVisibleBlock = true;
-                    }
-                });
-
-                card.classList.toggle('sywat-hidden', !cardHasVisibleBlock);
-            });
-
-            const counterEl = document.getElementById('sywat_standings_counter');
-            if (counterEl) {
-                const isFiltered = (divFilter !== 'all' || genFilter !== 'all' || styleFilter !== 'all' || searchFilter !== '');
-
-                if (!isFiltered || visibleCount === totalCount) {
-                    counterEl.classList.remove('is-filtered');
-                    counterEl.innerHTML = '\uD83C\uDFAF Total Season Shooters: <strong>' + totalCount + '</strong>';
-                } else {
-                    counterEl.classList.add('is-filtered');
-                    counterEl.innerHTML = '\uD83C\uDFAF Displaying <strong>' + visibleCount + '</strong> of <strong>' + totalCount + '</strong> Season Shooters';
-                }
-            }
-        }
-
-        function sywatResetStandingsFilters() {
-            document.getElementById('sywat_standings_filter_div').value   = 'all';
-            document.getElementById('sywat_standings_filter_gen').value   = 'all';
-            document.getElementById('sywat_standings_filter_style').value = 'all';
-            document.getElementById('sywat_standings_search').value       = '';
-            sywatApplyStandingsFilters();
-        }
-        </script>
         <?php
     }
 }
