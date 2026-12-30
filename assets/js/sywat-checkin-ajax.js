@@ -1,9 +1,9 @@
 /**
  * SYWAT Archery - Check-In Desk AJAX Controller & Live Delta Sync
  * Path: assets/js/sywat-checkin-ajax.js
- * Description: Intercepts #sywat_desk_checkin_form (save_checkin) and .sywat-table-action-form (undo_checkin) submissions via fetch() against admin-ajax.php so check-ins complete in ~150-300ms without full-page reloads. Forwards expected_version from the target archer row for optimistic locking, handles HTTP 409 stale_write conflicts by refreshing the stale row in place, runs visibility-gated 15-second live delta polling against wp_ajax_sywat_desk_sync_delta so concurrent volunteers see check-ins and deletions in near real-time, and falls back gracefully to standard POST submission if fetch or AJAX config is unavailable.
+ * Description: Intercepts #sywat_desk_checkin_form (save_checkin), #sywat_desk_edit_form (save_edit), and .sywat-table-action-form (undo_checkin) submissions via fetch() against admin-ajax.php so check-ins complete in ~150-300ms without full-page reloads. Forwards expected_version from the target archer row for optimistic locking, handles HTTP 409 stale_write conflicts by refreshing the stale row in place, runs visibility-gated 15-second live delta polling against wp_ajax_sywat_desk_sync_delta so concurrent volunteers see check-ins and deletions in near real-time, and falls back gracefully to standard POST submission if fetch or AJAX config is unavailable.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, class-based visibility (.sywat-hidden / .sywat-dismissing), namespaced under window.SYWAT.checkinAjax, delegated submit listener, zero document-level keydown listeners.
- * Version: 1.2.0
+ * Version: 1.3.0
  */
 
 (function() {
@@ -467,6 +467,13 @@
                         const modal = document.getElementById('sywat_checkin_modal');
                         if (modal) modal.classList.remove('active');
                     }
+                } else if (wpAction === 'sywat_desk_save_edit') {
+                    if (window.SYWAT && window.SYWAT.checkin && typeof window.SYWAT.checkin.closeEditModal === 'function') {
+                        window.SYWAT.checkin.closeEditModal();
+                    } else {
+                        const editModal = document.getElementById('sywat_edit_modal');
+                        if (editModal) editModal.classList.remove('active');
+                    }
                 }
 
                 if (data.message) {
@@ -506,7 +513,23 @@
             return;
         }
 
-        // 2. Row Undo Check-In Submission
+        // 2. Edit Archer Modal Submission (save_edit via AJAX; delete_archer stays standard POST)
+        if (form.id === 'sywat_desk_edit_form') {
+            if (e.submitter && e.submitter.value && e.submitter.value !== 'save_edit') {
+                return;
+            }
+            if (!getDeskAjaxEndpoint() || typeof window.fetch !== 'function') {
+                return;
+            }
+            e.preventDefault();
+            const saveBtn = (e.submitter && e.submitter.value === 'save_edit')
+                ? e.submitter
+                : form.querySelector('button[type="submit"][value="save_edit"]');
+            submitDeskAjaxForm(form, 'sywat_desk_save_edit', saveBtn, 'Saving...');
+            return;
+        }
+
+        // 3. Row Undo Check-In Submission
         if (form.classList.contains('sywat-table-action-form')) {
             const actionInput = form.querySelector('input[name="sywat_action"]');
             if (actionInput && actionInput.value === 'undo_checkin') {
