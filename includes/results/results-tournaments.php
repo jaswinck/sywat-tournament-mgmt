@@ -3,9 +3,9 @@
  * Sub-Module: Public Tournament Results View
  * Path: includes/results/results-tournaments.php
  * Description: Pure presentation view for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence and accurate stale_write optimistic concurrency checking (expected_version) for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
- * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, opt-out shielded script blocks, class-based visibility toggling, zero POST handlers or DB/option writes (delegated to includes/results/results-actions.php), omitted closing PHP tag.
+ * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, zero embedded <script> blocks (delegated to assets/js/sywat-results.js via data-sywat-action), zero inline JS handlers, zero POST handlers or DB/option writes (delegated to includes/results/results-actions.php), class-based visibility toggling, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.4.0
+ * Version: 7.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -80,7 +80,6 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
         } );
 
         $can_edit_scores     = function_exists( 'sywat_can_edit_scores' ) && sywat_can_edit_scores();
-        $script_optout_attrs = defined( 'SYWAT_SCRIPT_OPTOUT_ATTRS' ) ? SYWAT_SCRIPT_OPTOUT_ATTRS : '';
         ?>
         <div class="sywat-public-card">
             <div class="sywat-card-header-bar">
@@ -95,7 +94,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                     <form method="get" id="sywat_dir_season_form" class="sywat-header-inline-select">
                         <input type="hidden" name="view" value="tournaments">
                         <label for="sywat_dir_season_select"><strong>Season:</strong></label>
-                        <select name="season" id="sywat_dir_season_select" onchange="this.form.submit()">
+                        <select name="season" id="sywat_dir_season_select" data-sywat-action="results-submit-form">
                             <?php foreach ( $seasons as $slug => $s ) : ?>
                                 <option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $selected_season_slug, $slug ); ?>>
                                     <?php echo esc_html( $s['name'] ); ?> (<?php echo esc_html( ucfirst( $s['status'] ) ); ?>)
@@ -111,7 +110,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                 <?php if ( count( $filter_shops ) > 1 ) : ?>
                     <div class="sywat-field-group">
                         <label for="sywat_dir_shop_filter">Host Location / Shop</label>
-                        <select id="sywat_dir_shop_filter" onchange="sywatApplyDirectoryFilters()">
+                        <select id="sywat_dir_shop_filter" data-sywat-action="results-dir-filter">
                             <option value="all">All Locations</option>
                             <?php foreach ( $filter_shops as $s_slug => $s_name ) : ?>
                                 <option value="<?php echo esc_attr( $s_slug ); ?>"><?php echo esc_html( $s_name ); ?></option>
@@ -123,8 +122,8 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                 <div class="sywat-field-group">
                     <label for="sywat_dir_search_input">Search Tournament</label>
                     <div class="sywat-search-input-wrapper">
-                        <input type="text" id="sywat_dir_search_input" oninput="sywatApplyDirectoryFilters()" placeholder="Type tournament name or range...">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetDirectoryFilters()">Clear</button>
+                        <input type="text" id="sywat_dir_search_input" data-sywat-action="results-dir-filter" placeholder="Type tournament name or range...">
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="results-dir-reset">Clear</button>
                     </div>
                 </div>
             </div>
@@ -201,36 +200,6 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                 </div>
             <?php endif; ?>
         </div>
-
-        <script <?php echo $script_optout_attrs; ?>>
-        function sywatApplyDirectoryFilters() {
-            const shopSelect   = document.getElementById('sywat_dir_shop_filter');
-            const searchInput  = document.getElementById('sywat_dir_search_input');
-
-            const shopFilter   = shopSelect ? shopSelect.value.toLowerCase().trim() : 'all';
-            const searchFilter = searchInput ? searchInput.value.toLowerCase().trim() : '';
-
-            const rows = document.querySelectorAll('.sywat-dir-row');
-
-            rows.forEach(function(row) {
-                const name = (row.getAttribute('data-name') || '').toLowerCase();
-                const shop = (row.getAttribute('data-shop') || '').toLowerCase();
-
-                const shopMatch   = (shopFilter === 'all' || shop === shopFilter);
-                const searchMatch = (!searchFilter || name.includes(searchFilter) || shop.includes(searchFilter));
-
-                row.classList.toggle('sywat-hidden', !(shopMatch && searchMatch));
-            });
-        }
-
-        function sywatResetDirectoryFilters() {
-            const shopSelect  = document.getElementById('sywat_dir_shop_filter');
-            const searchInput = document.getElementById('sywat_dir_search_input');
-            if (shopSelect) shopSelect.value = 'all';
-            if (searchInput) searchInput.value = '';
-            sywatApplyDirectoryFilters();
-        }
-        </script>
         <?php
     }
 }
@@ -478,7 +447,6 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
         unset( $group );
 
         $can_quick_edit      = is_user_logged_in() && function_exists( 'sywat_can_quick_edit_results' ) && sywat_can_quick_edit_results();
-        $script_optout_attrs = defined( 'SYWAT_SCRIPT_OPTOUT_ATTRS' ) ? SYWAT_SCRIPT_OPTOUT_ATTRS : '';
         $quick_edit_notice   = isset( $GLOBALS['sywat_results_quick_edit_notice'] ) ? (string) $GLOBALS['sywat_results_quick_edit_notice'] : '';
 
         // Load active database divisions & styles strictly from DB helpers for staff Quick Edit modal
@@ -541,7 +509,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
             <div class="sywat-filter-bar">
                 <div class="sywat-field-group">
                     <label for="sywat_tourn_filter_div">Division</label>
-                    <select id="sywat_tourn_filter_div" onchange="sywatApplyTournFilters()">
+                    <select id="sywat_tourn_filter_div" data-sywat-action="results-tourn-filter">
                         <option value="all">All Divisions</option>
                         <?php foreach ( $all_divisions as $d_slug => $d_label ) : ?>
                             <option value="<?php echo esc_attr( $d_slug ); ?>"><?php echo esc_html( $d_label ); ?></option>
@@ -551,7 +519,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
 
                 <div class="sywat-field-group">
                     <label for="sywat_tourn_filter_gen">Gender</label>
-                    <select id="sywat_tourn_filter_gen" onchange="sywatApplyTournFilters()">
+                    <select id="sywat_tourn_filter_gen" data-sywat-action="results-tourn-filter">
                         <option value="all">All Genders</option>
                         <option value="male">Male</option>
                         <option value="female">Female</option>
@@ -560,7 +528,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
 
                 <div class="sywat-field-group">
                     <label for="sywat_tourn_filter_style">Style</label>
-                    <select id="sywat_tourn_filter_style" onchange="sywatApplyTournFilters()">
+                    <select id="sywat_tourn_filter_style" data-sywat-action="results-tourn-filter">
                         <option value="all">All Styles</option>
                         <?php foreach ( $all_styles as $st_slug => $st_label ) : ?>
                             <option value="<?php echo esc_attr( $st_slug ); ?>"><?php echo esc_html( $st_label ); ?></option>
@@ -571,8 +539,8 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                 <div class="sywat-field-group">
                     <label for="sywat_tourn_search">Search Archer</label>
                     <div class="sywat-search-input-wrapper">
-                        <input type="text" id="sywat_tourn_search" oninput="sywatApplyTournFilters()" placeholder="Type archer name...">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetTournFilters()">Reset Filters</button>
+                        <input type="text" id="sywat_tourn_search" data-sywat-action="results-tourn-filter" placeholder="Type archer name...">
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="results-tourn-reset">Reset Filters</button>
                     </div>
                 </div>
             </div>
@@ -664,7 +632,16 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                                                             <?php if ( $can_quick_edit && ! empty( $reg_id ) ) : ?>
                                                                 <button type="button"
                                                                         class="sywat-btn sywat-btn-secondary sywat-btn-icon-edit sywat-btn-sm"
-                                                                        onclick="openResultsEditModal('<?php echo esc_js( $reg_id ); ?>', '<?php echo esc_js( $raw_edit_name ); ?>', '<?php echo esc_js( $a['division'] ); ?>', '<?php echo esc_js( $gender_val ); ?>', '<?php echo esc_js( $edit_style ); ?>', <?php echo $s_val; ?>, <?php echo $x_val; ?>, <?php echo $io_val; ?>, <?php echo $row_version; ?>)">
+                                                                        data-sywat-action="results-open-edit-modal"
+                                                                        data-reg-id="<?php echo esc_attr( $reg_id ); ?>"
+                                                                        data-name="<?php echo esc_attr( $raw_edit_name ); ?>"
+                                                                        data-division="<?php echo esc_attr( $a['division'] ); ?>"
+                                                                        data-gender="<?php echo esc_attr( $gender_val ); ?>"
+                                                                        data-style="<?php echo esc_attr( $edit_style ); ?>"
+                                                                        data-score="<?php echo esc_attr( $s_val ); ?>"
+                                                                        data-x-count="<?php echo esc_attr( $x_val ); ?>"
+                                                                        data-io-count="<?php echo esc_attr( $io_val ); ?>"
+                                                                        data-row-version="<?php echo esc_attr( $row_version ); ?>">
                                                                     Edit
                                                                 </button>
                                                             <?php endif; ?>
@@ -708,7 +685,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                 <div class="sywat-modal-content sywat-modal-sm">
                     <div class="sywat-modal-header">
                         <h3>✏️ Quick Edit Archer Record</h3>
-                        <button type="button" class="sywat-modal-close" onclick="closeResultsEditModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="results-close-edit-modal">&times;</button>
                     </div>
                     <form method="post">
                         <?php wp_nonce_field( 'sywat_results_edit_action', 'sywat_nonce' ); ?>
@@ -768,152 +745,13 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                         </div>
 
                         <div class="sywat-modal-footer">
-                            <button type="button" class="sywat-btn sywat-btn-secondary" onclick="closeResultsEditModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="results-close-edit-modal">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-success">Save Changes</button>
                         </div>
                     </form>
                 </div>
             </div>
-
-            <script <?php echo $script_optout_attrs; ?>>
-            function setSelectValueWithFallback(selectEl, targetVal) {
-                if (!selectEl) return;
-                selectEl.querySelectorAll('option[data-temp-opt="1"]').forEach(function(opt) {
-                    opt.remove();
-                });
-
-                const cleanTarget = String(targetVal || '').trim();
-                if (!cleanTarget) return;
-
-                for (let i = 0; i < selectEl.options.length; i++) {
-                    if (selectEl.options[i].value.trim().toLowerCase() === cleanTarget.toLowerCase()) {
-                        selectEl.value = selectEl.options[i].value;
-                        return;
-                    }
-                }
-
-                const tempOpt = document.createElement('option');
-                tempOpt.value = cleanTarget;
-                tempOpt.textContent = cleanTarget;
-                tempOpt.setAttribute('data-temp-opt', '1');
-                selectEl.appendChild(tempOpt);
-                selectEl.value = cleanTarget;
-            }
-
-            function openResultsEditModal(regId, name, division, gender, style, score, xCount, ioCount, rowVersion) {
-                document.getElementById('edit_modal_reg_id').value = regId;
-                document.getElementById('edit_modal_name').value   = name;
-                const verInput = document.getElementById('edit_modal_expected_version');
-                if (verInput) {
-                    verInput.value = parseInt(rowVersion, 10) || 0;
-                }
-
-                setSelectValueWithFallback(document.getElementById('edit_modal_division'), division);
-
-                const genderSelect = document.getElementById('edit_modal_gender');
-                if (genderSelect) {
-                    genderSelect.value = (gender && gender.toLowerCase().includes('female')) ? 'Female' : 'Male';
-                }
-
-                setSelectValueWithFallback(document.getElementById('edit_modal_style'), style);
-
-                document.getElementById('edit_modal_score').value    = score;
-                document.getElementById('edit_modal_x_count').value  = xCount;
-                const ioInput = document.getElementById('edit_modal_io_count');
-                if (ioInput) {
-                    ioInput.value = ioCount || 0;
-                }
-
-                const modal = document.getElementById('sywat_results_edit_modal');
-                if (modal) {
-                    modal.classList.add('active');
-                }
-            }
-
-            function closeResultsEditModal() {
-                const modal = document.getElementById('sywat_results_edit_modal');
-                if (modal) {
-                    modal.classList.remove('active');
-                }
-            }
-            </script>
         <?php endif; ?>
-
-        <script <?php echo $script_optout_attrs; ?>>
-        function sywatApplyTournFilters() {
-            const divFilter    = document.getElementById('sywat_tourn_filter_div').value.toLowerCase().trim();
-            const genFilter    = document.getElementById('sywat_tourn_filter_gen').value.toLowerCase().trim();
-            const styleFilter  = document.getElementById('sywat_tourn_filter_style').value.toLowerCase().trim();
-            const searchFilter = document.getElementById('sywat_tourn_search').value.toLowerCase().trim();
-
-            const cards = document.querySelectorAll('.sywat-div-gen-card');
-
-            let totalCount   = 0;
-            let visibleCount = 0;
-
-            cards.forEach(function(card) {
-                const cardDiv = (card.getAttribute('data-division') || '').toLowerCase().trim();
-                const cardGen = (card.getAttribute('data-gender') || '').toLowerCase().trim();
-
-                const divMatch = (divFilter === 'all' || cardDiv === divFilter);
-                const genMatch = (genFilter === 'all' || cardGen === genFilter);
-
-                let cardHasVisibleBlock = false;
-                const styleBlocks = card.querySelectorAll('.sywat-style-block');
-
-                styleBlocks.forEach(function(block) {
-                    const blockStyle = (block.getAttribute('data-style') || '').toLowerCase().trim();
-                    const styleMatch = (styleFilter === 'all' || blockStyle === styleFilter);
-
-                    let blockHasVisibleRow = false;
-                    const rows = block.querySelectorAll('.sywat-tourn-row');
-
-                    rows.forEach(function(row) {
-                        const name        = (row.getAttribute('data-name') || '').toLowerCase();
-                        const searchMatch = (!searchFilter || name.includes(searchFilter));
-
-                        totalCount++;
-
-                        if (divMatch && genMatch && styleMatch && searchMatch) {
-                            row.classList.remove('sywat-hidden');
-                            blockHasVisibleRow = true;
-                            visibleCount++;
-                        } else {
-                            row.classList.add('sywat-hidden');
-                        }
-                    });
-
-                    block.classList.toggle('sywat-hidden', !blockHasVisibleRow);
-                    if (blockHasVisibleRow) {
-                        cardHasVisibleBlock = true;
-                    }
-                });
-
-                card.classList.toggle('sywat-hidden', !cardHasVisibleBlock);
-            });
-
-            const counterEl = document.getElementById('sywat_tourn_counter');
-            if (counterEl) {
-                const isFiltered = (divFilter !== 'all' || genFilter !== 'all' || styleFilter !== 'all' || searchFilter !== '');
-
-                if (!isFiltered || visibleCount === totalCount) {
-                    counterEl.classList.remove('is-filtered');
-                    counterEl.innerHTML = '🎯 Total Tournament Shooters: <strong>' + totalCount + '</strong>';
-                } else {
-                    counterEl.classList.add('is-filtered');
-                    counterEl.innerHTML = '🎯 Displaying <strong>' + visibleCount + '</strong> of <strong>' + totalCount + '</strong> Archers';
-                }
-            }
-        }
-
-        function sywatResetTournFilters() {
-            document.getElementById('sywat_tourn_filter_div').value   = 'all';
-            document.getElementById('sywat_tourn_filter_gen').value   = 'all';
-            document.getElementById('sywat_tourn_filter_style').value = 'all';
-            document.getElementById('sywat_tourn_search').value       = '';
-            sywatApplyTournFilters();
-        }
-        </script>
         <?php
     }
 }
