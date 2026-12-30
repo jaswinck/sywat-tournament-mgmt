@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin-ajax.js
  * Description: Intercepts #sywat_desk_checkin_form (save_checkin) and .sywat-table-action-form (undo_checkin) submissions via fetch() against admin-ajax.php so check-ins complete in ~150-300ms without full-page reloads. Forwards expected_version from the target archer row for optimistic locking, handles HTTP 409 stale_write conflicts by refreshing the stale row in place, runs visibility-gated 15-second live delta polling against wp_ajax_sywat_desk_sync_delta so concurrent volunteers see check-ins and deletions in near real-time, and falls back gracefully to standard POST submission if fetch or AJAX config is unavailable.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, class-based visibility (.sywat-hidden / .sywat-dismissing), namespaced under window.SYWAT.checkinAjax, delegated submit listener, zero document-level keydown listeners.
- * Version: 1.1.0
+ * Version: 1.2.0
  */
 
 (function() {
@@ -15,8 +15,14 @@
     let inFlightDelta      = false;
     let noticeDismissTimer = null;
     let deltaPollTimer     = null;
-    let lastSyncTimestamp  = (window.sywatDeskAjax && window.sywatDeskAjax.serverTimestamp)
-        ? String(window.sywatDeskAjax.serverTimestamp)
+    function getAjaxConfig() {
+        return (window.SYWAT && window.SYWAT.checkinAjaxConfig && typeof window.SYWAT.checkinAjaxConfig === 'object')
+            ? window.SYWAT.checkinAjaxConfig
+            : {};
+    }
+
+    let lastSyncTimestamp  = getAjaxConfig().serverTimestamp
+        ? String(getAjaxConfig().serverTimestamp)
         : '';
 
     const DELTA_POLL_INTERVAL_MS = 15000;
@@ -31,8 +37,9 @@
     }
 
     function getDeskAjaxEndpoint() {
-        if (window.sywatDeskAjax && window.sywatDeskAjax.ajaxUrl) {
-            return String(window.sywatDeskAjax.ajaxUrl);
+        const cfg = getAjaxConfig();
+        if (cfg.ajaxUrl) {
+            return String(cfg.ajaxUrl);
         }
         if (typeof window.ajaxurl === 'string' && window.ajaxurl !== '') {
             return window.ajaxurl;
@@ -41,8 +48,9 @@
     }
 
     function getDeskNonce() {
-        if (window.sywatDeskAjax && window.sywatDeskAjax.nonce) {
-            return String(window.sywatDeskAjax.nonce);
+        const cfg = getAjaxConfig();
+        if (cfg.nonce) {
+            return String(cfg.nonce);
         }
         const nonceInput = document.querySelector('#sywat_desk_checkin_form input[name="sywat_nonce"]');
         return nonceInput ? String(nonceInput.value || '') : '';
@@ -279,7 +287,8 @@
         }
 
         if (payload.existing_families_by_line && typeof payload.existing_families_by_line === 'object') {
-            window.existingFamiliesByLine = payload.existing_families_by_line;
+            window.SYWAT.checkinConfig = window.SYWAT.checkinConfig || {};
+            window.SYWAT.checkinConfig.existingFamiliesByLine = payload.existing_families_by_line;
         }
 
         if (payload.updated_rows && typeof payload.updated_rows === 'object') {
