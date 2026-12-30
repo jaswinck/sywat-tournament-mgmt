@@ -3,9 +3,9 @@
  * Sub-Module: Scores Engine Data Access & Metric Engine
  * Path: includes/scores/scores-data.php
  * Description: Pure data access and metric aggregation engine for the Batch Score Entry application ([sywat_scores]). Resolves staff capabilities via the Roles Manager (including view_all_shops, lock_unlock_lines, and export_scores_csv), applies canonical 4-tier shop-ID resolution via sywat_get_tournament_shop_id( $t_data, $t_name, $all_shops ) preventing unassigned cross-shop leakage, filters tournaments to active-season and non-historical events (excluding archived historical_import records), queries active-tournament registrations strictly for the verified scoped tournament via indexed InnoDB queries (sywat_reg_store_get_tournament_records), derives the tournament scores map in memory without redundant queries, returns all checked-in tournament registrations with resolved line indices for zero-reload client-side line filtering, and computes O(R) line score completion counters (with retired Volunteer Hub lookups removed).
- * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
+ * Compliance: Pure data layer — zero HTML rendering, zero presentation formatting strings, zero output at include time, zero cross-shop global sywat_current_tournament/sywat_line_config reads, shop-scoped indexed InnoDB queries, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.3.2
+ * Version: 1.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -106,9 +106,8 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
         }
 
         $all_tournaments = get_option( 'sywat_tournaments_list', array() );
-        if ( empty( $all_tournaments ) || ! is_array( $all_tournaments ) ) {
-            $single_name     = get_option( 'sywat_current_tournament', 'CCR SYWAT Qualifier' );
-            $all_tournaments = array( $single_name => get_option( 'sywat_line_config', array() ) );
+        if ( ! is_array( $all_tournaments ) ) {
+            $all_tournaments = array();
         }
 
         $raw_tournaments = array();
@@ -168,28 +167,40 @@ if ( ! function_exists( 'sywat_scores_get_context' ) ) {
             }
         }
 
-        // Secondary fallback to global active tournament
-        if ( empty( $selected_tournament ) ) {
-            $global_curr = trim( (string) get_option( 'sywat_current_tournament', '' ) );
-            if ( $global_curr !== '' ) {
-                if ( isset( $raw_tournaments[ $global_curr ] ) ) {
-                    $selected_tournament = $global_curr;
-                } else {
-                    foreach ( array_keys( $raw_tournaments ) as $cand_t ) {
-                        if ( strcasecmp( $cand_t, $global_curr ) === 0 ) {
-                            $selected_tournament = $cand_t;
-                            break;
-                        }
+        uksort( $raw_tournaments, 'strcasecmp' );
+
+        // Fallback to nearest upcoming shop-scoped event (user shop first, then overall), else first A–Z
+        if ( empty( $selected_tournament ) && ! empty( $raw_tournaments ) ) {
+            $today_ymd     = current_time( 'Y-m-d' );
+            $shop_upcoming = array();
+            $any_upcoming  = array();
+
+            foreach ( array_keys( $raw_tournaments ) as $cand_t ) {
+                $t_cfg  = isset( $all_tournaments[ $cand_t ] ) && is_array( $all_tournaments[ $cand_t ] ) ? $all_tournaments[ $cand_t ] : array();
+                $s_date = isset( $t_cfg['start_date'] ) ? (string) $t_cfg['start_date'] : '';
+                if ( $s_date !== '' && $s_date >= $today_ymd ) {
+                    $any_upcoming[ $cand_t ] = $s_date;
+                    $t_shop                  = function_exists( 'sywat_get_tournament_shop_id' )
+                        ? (string) sywat_get_tournament_shop_id( $t_cfg, $cand_t, $all_shops )
+                        : ( isset( $t_cfg['shop_id'] ) ? (string) $t_cfg['shop_id'] : '' );
+                    if ( $user_shop_id !== '' && $t_shop === (string) $user_shop_id ) {
+                        $shop_upcoming[ $cand_t ] = $s_date;
                     }
                 }
             }
-        }
 
-        uksort( $raw_tournaments, 'strcasecmp' );
-
-        if ( empty( $selected_tournament ) && ! empty( $raw_tournaments ) ) {
-            reset( $raw_tournaments );
-            $selected_tournament = key( $raw_tournaments );
+            if ( ! empty( $shop_upcoming ) ) {
+                asort( $shop_upcoming );
+                reset( $shop_upcoming );
+                $selected_tournament = key( $shop_upcoming );
+            } elseif ( ! empty( $any_upcoming ) ) {
+                asort( $any_upcoming );
+                reset( $any_upcoming );
+                $selected_tournament = key( $any_upcoming );
+            } else {
+                reset( $raw_tournaments );
+                $selected_tournament = key( $raw_tournaments );
+            }
         }
 
         if ( is_object( $user ) && ! empty( $user->ID ) && ! empty( $selected_tournament ) && $selected_tournament !== $saved_user_t ) {
