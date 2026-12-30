@@ -2,7 +2,7 @@
 /**
  * SYWAT Archery - Front-End Integration Layer
  * Path: includes/core/class-sywat-frontend.php
- * Version: 7.6.0
+ * Version: 7.6.1
  *
  * Keeps the plugin theme-neutral so it behaves the same under Astra, Divi or
  * any other theme:
@@ -309,7 +309,11 @@ if ( ! function_exists( 'sywat_should_load_module_assets' ) ) {
 // In page-builder editors show a placeholder instead of the live app.
 add_filter( 'pre_do_shortcode_tag', function ( $return, $tag ) {
     if ( false === $return && in_array( $tag, sywat_shortcode_tags(), true ) && sywat_is_builder_request() ) {
-        return '<div class="sywat-builder-placeholder" style="padding:24px;border:2px dashed #94a3b8;border-radius:6px;text-align:center;font-family:sans-serif;color:#334155">SYWAT: <code>[' . esc_html( $tag ) . ']</code> appears here on the live page.</div>';
+        if ( ! wp_style_is( 'sywat-core', 'registered' ) ) {
+            sywat_register_assets();
+        }
+        wp_enqueue_style( 'sywat-core' );
+        return '<div class="sywat-builder-placeholder">SYWAT: <code>[' . esc_html( $tag ) . ']</code> appears here on the live page.</div>';
     }
     return $return;
 }, 10, 2 );
