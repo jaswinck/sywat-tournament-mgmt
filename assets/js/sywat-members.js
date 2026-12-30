@@ -4,7 +4,7 @@
  * Description: Namespaced (window.SYWAT.members) vanilla JS controller handling member/board modals, real-time progress bar streams for chunked AJAX imports and test data purges, client-side phone formatting, password policy validation, dynamic shop visibility, apostrophe-safe delegated autocomplete search APIs (Head of Household & Unassigned Archers), live directory filtering, and notice auto-dismissal.
  * Compliance: Pure vanilla JS (zero jQuery), namespaced under window.SYWAT.members, localized window.sywatMembersData.ajaxUrl (zero hardcoded admin-ajax.php paths), delegated data-sywat-action listeners (zero injected onclick strings), zero inline style attributes.
  * Author: SYWAT Archery
- * Version: 5.4.0
+ * Version: 5.5.0
  */
 
 (function (window, document) {
@@ -786,24 +786,185 @@
         }
     });
 
-    // Delegated click handler for apostrophe-safe autocomplete selections
+    // Delegated click handler for modals, filters, confirmations, and apostrophe-safe autocomplete selections
     document.addEventListener('click', function (e) {
         const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
         if (!target) {
             return;
         }
         const action = target.getAttribute('data-sywat-action');
-        if (action === 'select-target-head') {
-            const idx = parseInt(target.getAttribute('data-index'), 10);
-            if (!isNaN(idx) && headSearchCache[idx]) {
-                sywatSelectTargetHead(headSearchCache[idx]);
+        switch (action) {
+            case 'select-target-head': {
+                const idx = parseInt(target.getAttribute('data-index'), 10);
+                if (!isNaN(idx) && headSearchCache[idx]) {
+                    sywatSelectTargetHead(headSearchCache[idx]);
+                }
+                break;
             }
-        } else if (action === 'select-archer-result') {
-            const idx = parseInt(target.getAttribute('data-index'), 10);
-            if (!isNaN(idx) && archerSearchCache[idx]) {
-                sywatSelectArcherResult(archerSearchCache[idx]);
+            case 'select-archer-result': {
+                const idx = parseInt(target.getAttribute('data-index'), 10);
+                if (!isNaN(idx) && archerSearchCache[idx]) {
+                    sywatSelectArcherResult(archerSearchCache[idx]);
+                }
+                break;
+            }
+            case 'members-open-add-member':
+                sywatOpenAddMemberModal();
+                break;
+            case 'members-close-add-member':
+                sywatCloseAddMemberModal();
+                break;
+            case 'members-open-edit-primary':
+                sywatOpenEditPrimaryModal();
+                break;
+            case 'members-close-edit-primary':
+                sywatCloseEditPrimaryModal();
+                break;
+            case 'members-open-add-dependent':
+                sywatOpenAddDependentModal();
+                break;
+            case 'members-close-add-dependent':
+                sywatCloseAddDependentModal();
+                break;
+            case 'members-close-edit-dependent':
+                sywatCloseEditDependentModal();
+                break;
+            case 'members-close-edit-member':
+                sywatCloseEditMemberModal();
+                break;
+            case 'members-open-add-board':
+                sywatOpenAddBoardModal();
+                break;
+            case 'members-close-add-board':
+                sywatCloseAddBoardModal();
+                break;
+            case 'members-close-edit-board':
+                sywatCloseEditBoardModal();
+                break;
+            case 'members-open-import':
+                sywatOpenImportModal();
+                break;
+            case 'members-close-import':
+                sywatCloseImportModal();
+                break;
+            case 'members-open-import-preview':
+                sywatOpenImportPreviewModal();
+                break;
+            case 'members-close-import-preview':
+                sywatCloseImportPreviewModal();
+                break;
+            case 'members-open-purge':
+                sywatOpenPurgeModal();
+                break;
+            case 'members-close-purge':
+                sywatClosePurgeModal();
+                break;
+            case 'members-open-transfer': {
+                const uid   = parseInt(target.getAttribute('data-user-id'), 10) || 0;
+                const name  = target.getAttribute('data-member-name') || '';
+                const sysId = target.getAttribute('data-system-id') || '';
+                sywatOpenTransferMemberModal(uid, name, sysId);
+                break;
+            }
+            case 'members-close-transfer':
+                sywatCloseTransferMemberModal();
+                break;
+            case 'members-toggle-promote':
+                sywatTogglePromoteSection();
+                break;
+            case 'members-reset-member-search':
+                sywatResetMemberSearch();
+                break;
+            case 'members-reset-board-search':
+                sywatResetBoardSearch();
+                break;
+            case 'members-confirm-promote-dependent': {
+                const depName = target.getAttribute('data-member-name') || 'this dependent';
+                const msg = 'Convert ' + depName + ' to a standalone Primary Account Holder? Their System ID and tournament score history will be preserved.';
+                if (!window.confirm(msg)) {
+                    e.preventDefault();
+                }
+                break;
             }
         }
+    });
+
+    // Delegated change handler for status filter, role/shop visibility, and purge confirm toggle
+    document.addEventListener('change', function (e) {
+        const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        if (!target) {
+            return;
+        }
+        const action = target.getAttribute('data-sywat-action');
+        if (action === 'members-filter-directory') {
+            sywatApplyMemberSearch();
+        } else if (action === 'members-toggle-shop') {
+            const formId      = target.getAttribute('data-form-id') || '';
+            const containerId = target.getAttribute('data-container-id') || '';
+            if (formId && containerId) {
+                sywatToggleShopVisibility(formId, containerId);
+            }
+        } else if (action === 'members-toggle-purge-confirm') {
+            const submitBtn = document.getElementById('sywat_purge_submit_btn');
+            if (submitBtn) {
+                submitBtn.disabled = !target.checked;
+            }
+        }
+    });
+
+    // Delegated input handler for live search, phone formatting, password rules, and autocomplete
+    document.addEventListener('input', function (e) {
+        const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        if (!target) {
+            return;
+        }
+        const action = target.getAttribute('data-sywat-action');
+        if (action === 'members-filter-directory') {
+            sywatApplyMemberSearch();
+        } else if (action === 'members-filter-board') {
+            sywatApplyBoardSearch();
+        } else if (action === 'members-format-phone') {
+            sywatFormatPhoneInput(target);
+        } else if (action === 'members-validate-password') {
+            const pwId       = target.getAttribute('data-pw-id') || '';
+            const confirmId  = target.getAttribute('data-confirm-id') || '';
+            const rulePrefix = target.getAttribute('data-rule-prefix') || '';
+            if (pwId && confirmId && rulePrefix) {
+                sywatValidatePasswordRules(pwId, confirmId, rulePrefix);
+            }
+        } else if (action === 'members-search-unassigned-archer') {
+            sywatHandleArcherSearch(target);
+        } else if (action === 'members-search-target-head') {
+            sywatHandleHeadSearch(target);
+        }
+    });
+
+    // Delegated submit handler for apostrophe-safe confirmation prompts (zero inline onsubmit)
+    document.addEventListener('submit', function (e) {
+        const form = e.target && e.target.closest ? e.target.closest('form[data-sywat-action]') : null;
+        if (!form) {
+            return;
+        }
+        if (form.getAttribute('data-sywat-action') === 'members-confirm-submit') {
+            const msg = form.getAttribute('data-confirm-message') || 'Are you sure you want to proceed?';
+            if (!window.confirm(msg)) {
+                e.preventDefault();
+            }
+        }
+    });
+
+    // Scoped Enter-key prevention on live search inputs (zero global Escape/modal keydown handling)
+    document.addEventListener('DOMContentLoaded', function () {
+        ['sywat_board_search_input', 'sywat_member_search_input'].forEach(function (id) {
+            const input = document.getElementById(id);
+            if (input) {
+                input.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                    }
+                });
+            }
+        });
     });
 
     const membersApi = {
