@@ -2,11 +2,11 @@
 /**
  * Module: Check-In Desk Portal Controller
  * Path: includes/checkin/class-sywat-checkin.php
- * Description: Main entry point and shortcode definition for the Check-In Desk portal ([sywat_desk]), enforcing login, Roles Manager checkin_archers capability (sywat_can_access_desk()), and no-cache headers, lazy-loading checkin-install.php strictly when sywat_desk_migrations_v1_done is not yet set, orchestrating raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js) with namespaced window.SYWAT.checkinConfig alongside legacy localized datasets.
- * Compliance: Pure controller shell — zero HTML echo at include time, strict flag-gated install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, no-cache enforcement, omitted closing PHP tag.
+ * Description: Main entry point and shortcode definition for the Check-In Desk portal ([sywat_desk]), enforcing login, Roles Manager checkin_archers capability (sywat_can_access_desk()), and no-cache headers, lazy-loading checkin-install.php strictly when sywat_desk_migrations_v1_done is not yet set, orchestrating raw data retrieval (checkin-data.php), pure presentation/payload formatting (checkin-helpers.php), synchronous POST handlers (checkin-actions.php), authenticated admin-ajax.php JSON endpoints (checkin-ajax.php), skipping redundant state reloads on non-mutating modal open/cancel POSTs, and enqueueing the modular Check-In JS stack (sywat-checkin-matcher-js -> sywat-checkin-rules-js -> sywat-checkin-js -> sywat-checkin-ajax-js) with strictly namespaced window.SYWAT.checkinConfig and window.SYWAT.checkinAjaxConfig payloads.
+ * Compliance: Pure controller shell — zero HTML echo at include time, strict flag-gated install lazy-loading, SYWAT_PLUGIN_URL & filemtime() / SYWAT_PLUGIN_VERSION asset versioning, footer-loaded vanilla JS without jQuery, zero bare window.* global injections, no-cache enforcement, omitted closing PHP tag.
  * Shortcode: [sywat_desk]
  * Author: SYWAT Archery
- * Version: 7.7.1
+ * Version: 7.8.8
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -94,9 +94,9 @@ if ( ! function_exists( 'render_sywat_desk_app' ) ) {
 
 /**
  * Enqueues the modular Check-In Desk JS stack (matcher -> rules -> coordinator -> ajax)
- * and injects localized JSON datasets using Member Directory records, 18-month historical TFAA results,
- * database-configured shooting styles & age divisions, active tournament pricing/promoter rules,
- * and AJAX endpoint configuration.
+ * and injects localized JSON datasets under window.SYWAT.checkinConfig and window.SYWAT.checkinAjaxConfig
+ * using Member Directory records, 18-month historical TFAA results, database-configured shooting styles
+ * & age divisions, active tournament pricing/promoter rules, and AJAX endpoint configuration.
  *
  * @param array $data Aggregated state dataset.
  * @return void
@@ -194,13 +194,7 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
         );
 
         $inline_js = 'window.SYWAT = window.SYWAT || {}; ' .
-                     'window.SYWAT.checkinConfig = ' . wp_json_encode( $checkin_config ) . '; ' .
-                     'window.sywatHistory = window.SYWAT.checkinConfig.history; ' .
-                     'window.sywatDeskMembers = window.SYWAT.checkinConfig.members; ' .
-                     'window.sywatDeskTfaaShooters = window.SYWAT.checkinConfig.tfaaShooters; ' .
-                     'window.existingFamiliesByLine = window.SYWAT.checkinConfig.existingFamiliesByLine; ' .
-                     'window.sywatDeskDivisions = window.SYWAT.checkinConfig.divisions; ' .
-                     'window.sywatDeskPricing = window.SYWAT.checkinConfig.pricing;';
+                     'window.SYWAT.checkinConfig = ' . wp_json_encode( $checkin_config ) . ';';
 
         wp_add_inline_script( $matcher_handle, $inline_js, 'before' );
 
@@ -233,8 +227,7 @@ if ( ! function_exists( 'sywat_desk_enqueue_scripts' ) ) {
         );
 
         $ajax_inline = 'window.SYWAT = window.SYWAT || {}; ' .
-                       'window.SYWAT.checkinAjaxConfig = ' . wp_json_encode( $ajax_config ) . '; ' .
-                       'window.sywatDeskAjax = window.SYWAT.checkinAjaxConfig;';
+                       'window.SYWAT.checkinAjaxConfig = ' . wp_json_encode( $ajax_config ) . ';';
 
         wp_add_inline_script( $ajax_handle, $ajax_inline, 'before' );
     }
