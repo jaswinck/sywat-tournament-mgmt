@@ -1,7 +1,7 @@
 /* ==========================================================================
    SYWAT Archery - System Core Foundations
    Path: assets/css/sywat-core.css
-   Version: 7.7.1
+   Version: 7.7.2
    ========================================================================== */
 
 :root {
@@ -84,6 +84,18 @@ body.sywat-hide-theme-chrome {
 .sywat-mt-3 { margin-top: 12px !important; }
 .sywat-mt-4 { margin-top: 16px !important; }
 .sywat-mb-4 { margin-bottom: 16px !important; }
+
+/* Page-Builder Shortcode Placeholder (Divi Visual Builder / Elementor / Block Editor) */
+.sywat-builder-placeholder {
+    padding: 24px;
+    border: 2px dashed var(--sywat-border-strong);
+    border-radius: 6px;
+    background-color: var(--sywat-surface-alt);
+    text-align: center;
+    font-family: var(--sywat-font-body);
+    color: var(--sywat-text);
+    box-sizing: border-box;
+}
 
 /* Theme Overrides: hide the theme header/title in App mode only (default,
    original behaviour). Theme mode (e.g. Divi) keeps the site header. */
