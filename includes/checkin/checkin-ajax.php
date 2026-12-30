@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Check-In Desk AJAX Endpoints
  * Path: includes/checkin/checkin-ajax.php
- * Description: Registers authenticated admin-ajax.php JSON endpoints (wp_ajax_sywat_desk_checkin, wp_ajax_sywat_desk_undo_checkin, and wp_ajax_sywat_desk_sync_delta) so Check-In, Undo Check-In, and live multi-volunteer delta refreshes execute without full-page reloads. Eliminates redundant pre-save presentation rebuilds, surfaces version-based stale-write conflicts (HTTP 409), and returns UTC server_timestamp + row version tokens for real-time multi-staff synchronization.
+ * Description: Registers authenticated admin-ajax.php JSON endpoints (wp_ajax_sywat_desk_checkin, wp_ajax_sywat_desk_undo_checkin, wp_ajax_sywat_desk_save_edit, and wp_ajax_sywat_desk_sync_delta) so Check-In, Undo Check-In, Edit Archer, and live multi-volunteer delta refreshes execute without full-page reloads. Eliminates redundant pre-save presentation rebuilds, surfaces version-based stale-write conflicts (HTTP 409), and returns UTC server_timestamp + row version tokens for real-time multi-staff synchronization.
  * Compliance: Pure AJAX endpoint layer — zero HTML echo at include time, capability & nonce verified prior to any read or mutation, shop-scoped delta SQL delegation, zero DB/option calls inside loops, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.6.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -173,7 +173,7 @@ if ( ! function_exists( 'sywat_ajax_desk_save_checkin' ) ) {
         $nonce = isset( $_POST['sywat_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ) : '';
         if ( $nonce === '' || ! wp_verify_nonce( $nonce, 'sywat_desk_action' ) ) {
             wp_send_json_error(
-                array( 'message' => 'Security token expired. Please refresh the page and try again.' ),
+                array( 'message' => 'Your session expired. Please refresh the page and try again.' ),
                 403
             );
         }
@@ -246,7 +246,7 @@ if ( ! function_exists( 'sywat_ajax_desk_undo_checkin' ) ) {
         $nonce = isset( $_POST['sywat_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ) : '';
         if ( $nonce === '' || ! wp_verify_nonce( $nonce, 'sywat_desk_action' ) ) {
             wp_send_json_error(
-                array( 'message' => 'Security token expired. Please refresh the page and try again.' ),
+                array( 'message' => 'Your session expired. Please refresh the page and try again.' ),
                 403
             );
         }
@@ -302,6 +302,118 @@ if ( ! function_exists( 'sywat_ajax_desk_undo_checkin' ) ) {
 add_action( 'wp_ajax_sywat_desk_undo_checkin', 'sywat_ajax_desk_undo_checkin' );
 
 /**
+ * AJAX Handler: Save Archer Edits (wp_ajax_sywat_desk_save_edit).
+ * Delegates to sywat_desk_handle_actions() so all validation, Family Cap recalculation,
+ * and atomic reg-store persistence remain single-source-of-truth while returning updated
+ * row & Line Capacity Tracker payloads for zero-reload modal saves.
+ *
+ * @return void Sends pure JSON response and terminates.
+ */
+if ( ! function_exists( 'sywat_ajax_desk_save_edit' ) ) {
+    function sywat_ajax_desk_save_edit() {
+        if ( function_exists( 'sywat_can_access_desk' ) && ! sywat_can_access_desk() ) {
+            wp_send_json_error(
+                array( 'message' => 'Access denied. Management or staff access required.' ),
+                403
+            );
+        }
+
+        $nonce = isset( $_POST['sywat_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ) : '';
+        if ( $nonce === '' || ! wp_verify_nonce( $nonce, 'sywat_desk_action' ) ) {
+            wp_send_json_error(
+                array( 'message' => 'Your session expired. Please refresh the page and try again.' ),
+                403
+            );
+        }
+
+        if ( ! function_exists( 'sywat_desk_get_data' ) || ! function_exists( 'sywat_desk_handle_actions' ) ) {
+            wp_send_json_error(
+                array( 'message' => 'Check-In Desk processors are unavailable.' ),
+                500
+            );
+        }
+
+        try {
+            $reg_id = isset( $_POST['reg_id'] ) ? sanitize_text_field( wp_unslash( $_POST['reg_id'] ) ) : '';
+            if ( $reg_id === '' ) {
+                wp_send_json_error(
+                    array( 'message' => 'Missing archer registration ID.' ),
+                    400
+                );
+            }
+
+            $_POST['sywat_action'] = 'save_edit';
+            $data                  = sywat_desk_get_data();
+
+            // Capture pre-edit family_id so any sibling balance changes are also synced in place
+            $affected_families = array();
+            if ( isset( $data['registrations'] ) && is_array( $data['registrations'] ) ) {
+                foreach ( $data['registrations'] as $r ) {
+                    if ( isset( $r['id'] ) && (string) $r['id'] === $reg_id && ! empty( $r['family_id'] ) ) {
+                        $affected_families[ (string) $r['family_id'] ] = true;
+                        break;
+                    }
+                }
+            }
+
+            $notice_html = sywat_desk_handle_actions( $data );
+            $plain_msg   = trim( wp_strip_all_tags( (string) $notice_html ) );
+
+            if ( strpos( (string) $notice_html, 'sywat-alert-danger' ) !== false ) {
+                wp_send_json_error(
+                    array(
+                        'code'    => 'edit_failed',
+                        'message' => $plain_msg !== '' ? $plain_msg : 'Unable to save archer changes. Please try again.',
+                    ),
+                    400
+                );
+            }
+
+            // Re-fetch post-save dataset and enrich once for in-place DOM synchronization
+            $data = sywat_desk_get_data();
+            if ( function_exists( 'sywat_desk_prepare_presentation_data' ) ) {
+                sywat_desk_prepare_presentation_data( $data );
+            }
+
+            $updated_ids = array( $reg_id );
+            if ( isset( $data['registrations'] ) && is_array( $data['registrations'] ) ) {
+                foreach ( $data['registrations'] as $r ) {
+                    if ( isset( $r['id'] ) && (string) $r['id'] === $reg_id && ! empty( $r['family_id'] ) ) {
+                        $affected_families[ (string) $r['family_id'] ] = true;
+                    }
+                }
+                if ( ! empty( $affected_families ) ) {
+                    foreach ( $data['registrations'] as $r ) {
+                        if ( ! empty( $r['family_id'] ) && isset( $affected_families[ (string) $r['family_id'] ] ) && isset( $r['id'] ) ) {
+                            $updated_ids[] = (string) $r['id'];
+                        }
+                    }
+                }
+            }
+            $updated_ids  = array_values( array_unique( $updated_ids ) );
+            $sync_payload = sywat_desk_build_ajax_sync_payload( $data, $updated_ids );
+
+            wp_send_json_success(
+                array(
+                    'reg_id'                    => $reg_id,
+                    'message'                   => $plain_msg !== '' ? $plain_msg : 'Archer changes saved.',
+                    'server_timestamp'          => $sync_payload['server_timestamp'],
+                    'updated_rows'              => $sync_payload['updated_rows'],
+                    'line_stats'                => $sync_payload['line_stats'],
+                    'existing_families_by_line' => $sync_payload['existing_families_by_line'],
+                )
+            );
+        } catch ( \Throwable $e ) {
+            wp_send_json_error(
+                array( 'message' => 'Something went wrong while saving changes. Please try again.' ),
+                500
+            );
+        }
+    }
+}
+add_action( 'wp_ajax_sywat_desk_save_edit', 'sywat_ajax_desk_save_edit' );
+
+/**
  * AJAX Handler: Lightweight Live Delta Sync (wp_ajax_sywat_desk_sync_delta).
  * Queries only rows modified or soft-deleted since `since` (UTC) via the indexed
  * {$wpdb->prefix}sywat_registrations delta index, filtered by shop_id when shop-scoped.
@@ -321,7 +433,7 @@ if ( ! function_exists( 'sywat_ajax_desk_sync_delta' ) ) {
         $nonce = isset( $_POST['sywat_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['sywat_nonce'] ) ) : '';
         if ( $nonce === '' || ! wp_verify_nonce( $nonce, 'sywat_desk_action' ) ) {
             wp_send_json_error(
-                array( 'message' => 'Security token expired. Please refresh the page and try again.' ),
+                array( 'message' => 'Your session expired. Please refresh the page and try again.' ),
                 403
             );
         }
