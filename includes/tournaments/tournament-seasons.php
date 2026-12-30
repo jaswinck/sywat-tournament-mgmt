@@ -3,9 +3,9 @@
  * Sub-Module: Season Management & Taxonomies View Renderer
  * Path: includes/tournaments/tournament-seasons.php
  * Description: Renders the Manage Seasons tab and Add/Edit Season modal with configurable Pricing/Round Formats and Season-level Promotional Free Entry toggles.
- * Compliance: Pure view layer — zero direct SQL queries, zero inline style attributes, zero embedded script blocks, omitted closing PHP tag.
+ * Compliance: Pure view layer — zero direct SQL queries, zero inline style attributes, zero inline JS event handlers (delegated via data-sywat-action in assets/js/sywat-tournaments.js), zero embedded script blocks, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 6.0.0
+ * Version: 6.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -58,7 +58,7 @@ if ( ! function_exists( 'sywat_render_seasons_tab' ) ) {
                 </div>
 
                 <div class="sywat-header-inline-controls">
-                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="openAddSeasonModal()">Add New Season</button>
+                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" data-sywat-action="tourn-open-add-season">Add New Season</button>
                 </div>
             </div>
 
@@ -68,9 +68,9 @@ if ( ! function_exists( 'sywat_render_seasons_tab' ) ) {
 
                 <div class="sywat-table-header-controls">
                     <div class="sywat-field-group">
-                        <input type="text" id="sywat_season_search_input" placeholder="Search seasons..." autocomplete="off" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }">
+                        <input type="text" id="sywat_season_search_input" placeholder="Search seasons..." autocomplete="off">
                     </div>
-                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="const input = document.getElementById('sywat_season_search_input'); if (input) { input.value=''; input.dispatchEvent(new Event('input')); }">Clear</button>
+                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="tourn-reset-season-search">Clear</button>
                 </div>
             </div>
 
@@ -154,7 +154,7 @@ if ( ! function_exists( 'sywat_render_seasons_tab' ) ) {
             <div class="sywat-modal-content sywat-modal-md">
                 <div class="sywat-modal-header no-print">
                     <h3><?php echo $edit_season ? 'Edit Season: ' . esc_html( $edit_season['name'] ) : 'Create New Season'; ?></h3>
-                    <button type="button" class="sywat-modal-close" onclick="closeAddSeasonModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="tourn-close-add-season">&times;</button>
                 </div>
                 <form method="post" action="?tab=seasons">
                     <div class="sywat-modal-body">
@@ -243,7 +243,7 @@ if ( ! function_exists( 'sywat_render_seasons_tab' ) ) {
                     </div>
 
                     <div class="sywat-modal-footer">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="closeAddSeasonModal()">Cancel</button>
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="tourn-close-add-season">Cancel</button>
                         <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Season Configuration</button>
                     </div>
                 </form>
