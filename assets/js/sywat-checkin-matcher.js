@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin-matcher.js
  * Description: Isolates bidirectional ("First Last" and "Last, First") archer name normalization, 18-month rolling-window date validation, unified Member Directory + TFAA historical shooter indexing, ranked exact/First+Last/fuzzy matching, database-driven <select> option matching, live autocomplete dropdown rendering, and TFAA status badge/pill generation under window.SYWAT.checkinMatcher.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, zero bare window.* function exports, zero inline onclick/onchange attributes, delegated data-sywat-action triggers, zero document-level keydown listeners.
- * Version: 7.7.2
+ * Version: 7.8.8
  */
 
 (function() {
@@ -12,6 +12,12 @@
     window.SYWAT = window.SYWAT || {};
 
     let cachedUnifiedShooters = null;
+
+    function getCheckinConfig() {
+        return (window.SYWAT && window.SYWAT.checkinConfig && typeof window.SYWAT.checkinConfig === 'object')
+            ? window.SYWAT.checkinConfig
+            : {};
+    }
 
     function escapeHtml(str) {
         if (!str) return '';
@@ -36,7 +42,8 @@
         const needle = String(divValue).trim().toLowerCase();
         if (!needle) return null;
 
-        const divisions = Array.isArray(window.sywatDeskDivisions) ? window.sywatDeskDivisions : [];
+        const cfg       = getCheckinConfig();
+        const divisions = Array.isArray(cfg.divisions) ? cfg.divisions : [];
         for (let i = 0; i < divisions.length; i++) {
             const d = divisions[i];
             if ((d.label || '').trim().toLowerCase() === needle || (d.code || '').trim().toLowerCase() === needle) {
@@ -187,21 +194,16 @@
             return cachedUnifiedShooters;
         }
 
+        const cfg     = getCheckinConfig();
         const tfaaRaw = [];
-        if (Array.isArray(window.sywatDeskTfaaShooters)) {
-            tfaaRaw.push.apply(tfaaRaw, window.sywatDeskTfaaShooters);
+        if (Array.isArray(cfg.tfaaShooters)) {
+            tfaaRaw.push.apply(tfaaRaw, cfg.tfaaShooters);
         }
-        if (Array.isArray(window.sywatTfaaShooters)) {
-            tfaaRaw.push.apply(tfaaRaw, window.sywatTfaaShooters);
-        }
-        if (window.sywatRegData && Array.isArray(window.sywatRegData.tfaaShooters)) {
-            tfaaRaw.push.apply(tfaaRaw, window.sywatRegData.tfaaShooters);
-        }
-        if (window.sywatDeskData && Array.isArray(window.sywatDeskData.tfaaShooters)) {
-            tfaaRaw.push.apply(tfaaRaw, window.sywatDeskData.tfaaShooters);
+        if (window.SYWAT && window.SYWAT.regConfig && Array.isArray(window.SYWAT.regConfig.tfaaShooters)) {
+            tfaaRaw.push.apply(tfaaRaw, window.SYWAT.regConfig.tfaaShooters);
         }
 
-        const memberRaw   = Array.isArray(window.sywatDeskMembers) ? window.sywatDeskMembers : [];
+        const memberRaw   = Array.isArray(cfg.members) ? cfg.members : [];
         const tfaaByExact = Object.create(null);
         const tfaaByFl    = Object.create(null);
 
@@ -400,20 +402,22 @@
     }
 
     function findShopHistoryMatch(typedName) {
-        if (!typedName || !window.sywatHistory || !window.sywatHistory.exact) return null;
+        const cfg     = getCheckinConfig();
+        const history = cfg.history;
+        if (!typedName || !history || !history.exact) return null;
         const clean = cleanName(typedName);
         if (!clean) return null;
 
-        if (window.sywatHistory.exact[clean]) {
-            return window.sywatHistory.exact[clean];
+        if (history.exact[clean]) {
+            return history.exact[clean];
         }
 
         const qKeys = buildNameMatchKeys(typedName);
-        if (qKeys.exact && window.sywatHistory.exact[qKeys.exact]) {
-            return window.sywatHistory.exact[qKeys.exact];
+        if (qKeys.exact && history.exact[qKeys.exact]) {
+            return history.exact[qKeys.exact];
         }
-        if (qKeys.tokenCount >= 2 && qKeys.fl && window.sywatHistory.fl && window.sywatHistory.fl[qKeys.fl]) {
-            return window.sywatHistory.fl[qKeys.fl];
+        if (qKeys.tokenCount >= 2 && qKeys.fl && history.fl && history.fl[qKeys.fl]) {
+            return history.fl[qKeys.fl];
         }
         return null;
     }
