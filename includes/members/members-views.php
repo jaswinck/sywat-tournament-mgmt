@@ -5,7 +5,7 @@
  * Description: High-density visual renderers for Member Directory, Board Management, Single-Dashboard Household Roster, and Self-Service Member Household Profile Portal formatted as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last") while preserving canonical "FirstName LastName" storage and modal inputs. Includes Roles Manager capability-gated batch import, reconciliation, household transfer/linking, and reset triggers, custom role directory inclusion, active/expired/unassigned status filters and statistics counters, Head of Household swapping, flat multi-account type archer directory table loop (Heads, Dependents, and Unassigned Archers), role sub-text and active board position label rendering under archer names, robust multi-key user resolution (WP User ID, NFAA ID, System ID), clean View Household navigation routing to the master household dashboard, aligned Board Management table view, hierarchy-sorted board table rendering, and 2-column CSS grid aligned household summary footer.
  * Compliance: Zero inline style attributes. Zero embedded form clutter. Styling driven by centralized SYWAT CSS classes. Delegates statistical metrics calculation engines to members-data.php and status evaluations/sorting to members-helpers.php. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.3.0
+ * Version: 8.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -70,35 +70,25 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
 
         $all_board_positions = function_exists( 'sywat_get_tfaa_board_positions_list' ) ? sywat_get_tfaa_board_positions_list() : array();
 
-        // MULTI-KEY USER RESOLUTION (WP User ID, NFAA ID, or System ID)
-        $edit_user_obj = null;
-        if ( ! empty( $edit_target_id ) ) {
-            if ( is_numeric( $edit_target_id ) ) {
-                $edit_user_obj = get_userdata( intval( $edit_target_id ) );
-            }
-            if ( ! $edit_user_obj ) {
-                $meta_users = get_users( array(
-                    'meta_query' => array(
-                        'relation' => 'OR',
-                        array( 'key' => 'sywat_system_id', 'value' => $edit_target_id ),
-                        array( 'key' => 'sywat_nfaa_number', 'value' => $edit_target_id ),
-                        array( 'key' => 'sywat_tfaa_number', 'value' => $edit_target_id ),
-                    ),
-                    'number' => 1,
-                ) );
-                if ( ! empty( $meta_users ) ) {
-                    $edit_user_obj = $meta_users[0];
-                }
-            }
-        }
+        $edit_system_id = isset( $_REQUEST['edit_system_id'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['edit_system_id'] ) ) : '';
+        $edit_board_id  = isset( $_REQUEST['edit_board_id'] ) ? intval( $_REQUEST['edit_board_id'] ) : 0;
 
-        $edit_system_id      = isset( $_REQUEST['edit_system_id'] ) ? sanitize_text_field( $_REQUEST['edit_system_id'] ) : '';
-        $edit_dep_subprofile = ( $edit_user_obj && ! empty( $edit_system_id ) && function_exists( 'sywat_get_household_dependent_by_system_id' ) ) 
-            ? sywat_get_household_dependent_by_system_id( $edit_user_obj->ID, $edit_system_id ) 
-            : null;
+        // Hydrate edit targets, HoH profile meta, and bulk board phones from Data Layer (zero DB/meta calls in View)
+        $portal_ctx = function_exists( 'sywat_get_members_portal_view_context' )
+            ? sywat_get_members_portal_view_context( $edit_target_id, $edit_system_id, $edit_board_id, $board_members )
+            : array(
+                'edit_user_obj'       => null,
+                'edit_dep_subprofile' => null,
+                'edit_board_user_obj' => null,
+                'hoh_meta'            => array(),
+                'board_phones'        => array(),
+            );
 
-        $edit_board_id       = isset( $_REQUEST['edit_board_id'] ) ? intval( $_REQUEST['edit_board_id'] ) : 0;
-        $edit_board_user_obj = ( $edit_board_id > 0 ) ? get_userdata( $edit_board_id ) : null;
+        $edit_user_obj       = isset( $portal_ctx['edit_user_obj'] ) ? $portal_ctx['edit_user_obj'] : null;
+        $edit_dep_subprofile = isset( $portal_ctx['edit_dep_subprofile'] ) ? $portal_ctx['edit_dep_subprofile'] : null;
+        $edit_board_user_obj = isset( $portal_ctx['edit_board_user_obj'] ) ? $portal_ctx['edit_board_user_obj'] : null;
+        $hoh_meta            = isset( $portal_ctx['hoh_meta'] ) && is_array( $portal_ctx['hoh_meta'] ) ? $portal_ctx['hoh_meta'] : array();
+        $board_phones        = isset( $portal_ctx['board_phones'] ) && is_array( $portal_ctx['board_phones'] ) ? $portal_ctx['board_phones'] : array();
 
         global $wp_roles;
         $wp_role_names  = $wp_roles ? $wp_roles->get_names() : array();
@@ -132,16 +122,16 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                 <?php 
                     $hoh_disp_name = $has_lf_formatter ? sywat_format_name_last_first( $edit_user_obj->display_name ) : $edit_user_obj->display_name;
                     $e_nfaa_id     = function_exists( 'sywat_get_user_nfaa_id' ) ? sywat_get_user_nfaa_id( $edit_user_obj->ID ) : 'Unassigned';
-                    $e_phone       = get_user_meta( $edit_user_obj->ID, 'sywat_phone', true );
-                    $e_gender      = get_user_meta( $edit_user_obj->ID, 'sywat_gender', true );
-                    $e_is_pro      = get_user_meta( $edit_user_obj->ID, 'sywat_is_pro', true );
-                    $e_dob         = get_user_meta( $edit_user_obj->ID, 'sywat_dob', true );
-                    $e_accom       = get_user_meta( $edit_user_obj->ID, 'sywat_accommodations', true );
-                    $e_address_1   = get_user_meta( $edit_user_obj->ID, 'sywat_address_1', true );
-                    $e_address_2   = get_user_meta( $edit_user_obj->ID, 'sywat_address_2', true );
-                    $e_city        = get_user_meta( $edit_user_obj->ID, 'sywat_city', true );
-                    $e_state       = get_user_meta( $edit_user_obj->ID, 'sywat_state', true );
-                    $e_zip         = get_user_meta( $edit_user_obj->ID, 'sywat_zip', true );
+                    $e_phone       = isset( $hoh_meta['phone'] ) ? $hoh_meta['phone'] : '';
+                    $e_gender      = isset( $hoh_meta['gender'] ) ? $hoh_meta['gender'] : '';
+                    $e_is_pro      = isset( $hoh_meta['is_pro'] ) ? $hoh_meta['is_pro'] : '';
+                    $e_dob         = isset( $hoh_meta['dob'] ) ? $hoh_meta['dob'] : '';
+                    $e_accom       = isset( $hoh_meta['accommodations'] ) ? $hoh_meta['accommodations'] : '';
+                    $e_address_1   = isset( $hoh_meta['address_1'] ) ? $hoh_meta['address_1'] : '';
+                    $e_address_2   = isset( $hoh_meta['address_2'] ) ? $hoh_meta['address_2'] : '';
+                    $e_city        = isset( $hoh_meta['city'] ) ? $hoh_meta['city'] : '';
+                    $e_state       = isset( $hoh_meta['state'] ) ? $hoh_meta['state'] : '';
+                    $e_zip         = isset( $hoh_meta['zip'] ) ? $hoh_meta['zip'] : '';
 
                     $nfaa_info = function_exists( 'sywat_get_member_nfaa_status' ) 
                         ? sywat_get_member_nfaa_status( $edit_user_obj->ID ) 
@@ -179,7 +169,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                             <?php if ( function_exists( 'sywat_can_create_members' ) && sywat_can_create_members() && $subtab !== 'profile' ): ?>
                                 <a href="?tab=members&subtab=directory" class="sywat-btn sywat-btn-secondary">← Back to Directory</a>
                             <?php endif; ?>
-                            <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="sywatOpenAddDependentModal()">Add Family Member</button>
+                            <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" data-sywat-action="members-open-add-dependent">Add Family Member</button>
                         </div>
                     </div>
 
@@ -245,7 +235,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                         <?php endif; ?>
                                     </td>
                                     <td class="sywat-col-center">
-                                        <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit" onclick="sywatOpenEditPrimaryModal()">Edit Profile</button>
+                                        <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit" data-sywat-action="members-open-edit-primary">Edit Profile</button>
                                     </td>
                                 </tr>
 
@@ -304,7 +294,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                     <a href="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>&edit_system_id=<?php echo esc_attr( $dep_sys_id ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">Edit Sub-Profile</a>
                                                     
                                                     <?php if ( $can_assign_roles ): ?>
-                                                        <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>" class="sywat-table-action-form" onsubmit="return confirm('Promote &quot;<?php echo esc_js( $dep_name ); ?>&quot; to Head of Household?');">
+                                                        <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>" class="sywat-table-action-form" data-sywat-action="members-confirm-submit" data-confirm-message="<?php echo esc_attr( 'Promote "' . $dep_name . '" to Head of Household?' ); ?>">
                                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                             <input type="hidden" name="sywat_action" value="swap_head_of_household">
                                                             <input type="hidden" name="primary_user_id" value="<?php echo $edit_user_obj->ID; ?>">
@@ -312,11 +302,11 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                             <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1">👑 Make Head</button>
                                                         </form>
 
-                                                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(0, '<?php echo esc_js( $dep_name ); ?>', '<?php echo esc_attr( $dep_sys_id ); ?>')">
+                                                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" data-sywat-action="members-open-transfer" data-user-id="0" data-member-name="<?php echo esc_attr( $dep_name ); ?>" data-system-id="<?php echo esc_attr( $dep_sys_id ); ?>">
                                                             🔄 Change Household
                                                         </button>
 
-                                                        <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to PERMANENTLY DELETE <?php echo esc_js( $dep_name ); ?>? This action cannot be undone.');">
+                                                        <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo $edit_user_obj->ID; ?>" class="sywat-table-action-form" data-sywat-action="members-confirm-submit" data-confirm-message="<?php echo esc_attr( 'Are you sure you want to PERMANENTLY DELETE ' . $dep_name . '? This action cannot be undone.' ); ?>">
                                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                             <input type="hidden" name="sywat_action" value="delete_member">
                                                             <input type="hidden" name="primary_user_id" value="<?php echo $edit_user_obj->ID; ?>">
@@ -370,7 +360,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                             </div>
                             <div class="sywat-header-inline-controls">
                                 <?php if ( function_exists( 'sywat_can_manage_board' ) && sywat_can_manage_board() ): ?>
-                                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="sywatOpenAddBoardModal()">Add Board Member</button>
+                                    <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" data-sywat-action="members-open-add-board">Add Board Member</button>
                                 <?php endif; ?>
                             </div>
                         </div>
@@ -378,8 +368,8 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                         <div class="sywat-table-header-bar">
                             <div class="sywat-table-header-controls sywat-ml-0">
                                 <div class="sywat-search-input-group">
-                                    <input type="text" id="sywat_board_search_input" oninput="sywatApplyBoardSearch()" placeholder="Search board members..." autocomplete="off" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }">
-                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetBoardSearch()">Clear</button>
+                                    <input type="text" id="sywat_board_search_input" data-sywat-action="members-filter-board" placeholder="Search board members..." autocomplete="off">
+                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-reset-board-search">Clear</button>
                                 </div>
                             </div>
                         </div>
@@ -403,7 +393,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                             <?php 
                                                 if ( ! $bm instanceof WP_User ) continue;
                                                 $bm_disp_name = $has_lf_formatter ? sywat_format_name_last_first( $bm->display_name ) : $bm->display_name;
-                                                $bm_phone     = get_user_meta( $bm->ID, 'sywat_phone', true );
+                                                $bm_phone     = isset( $board_phones[ intval( $bm->ID ) ] ) ? $board_phones[ intval( $bm->ID ) ] : '';
                                                 $pos_labels   = function_exists( 'sywat_get_user_board_position_labels' ) ? sywat_get_user_board_position_labels( $bm->ID ) : array();
                                                 $pos_search   = implode( ' ', $pos_labels );
 
@@ -442,7 +432,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                         <?php if ( function_exists( 'sywat_can_manage_board' ) && sywat_can_manage_board() ): ?>
                                                             <a href="?tab=members&subtab=board&edit_board_id=<?php echo intval( $bm->ID ); ?>" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1">🏛️ Edit Positions</a>
                                                             
-                                                            <form method="post" action="?tab=members&subtab=board" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to remove &quot;<?php echo esc_js( $bm->display_name ); ?>&quot; from the Board of Directors?');">
+                                                            <form method="post" action="?tab=members&subtab=board" class="sywat-table-action-form" data-sywat-action="members-confirm-submit" data-confirm-message="<?php echo esc_attr( 'Are you sure you want to remove "' . $bm->display_name . '" from the Board of Directors?' ); ?>">
                                                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                                 <input type="hidden" name="sywat_action" value="remove_board_member">
                                                                 <input type="hidden" name="target_user_id" value="<?php echo intval( $bm->ID ); ?>">
@@ -472,10 +462,10 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                     <?php if ( function_exists( 'sywat_render_tfaa_reconcile_modal' ) ): ?>
                                         <a href="?tab=members&subtab=directory&reconcile_tfaa=1" class="sywat-btn sywat-btn-secondary">🧬 Reconcile TFAA Data</a>
                                     <?php endif; ?>
-                                    <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatOpenImportModal()">📥 Import Members</button>
-                                    <button type="button" class="sywat-btn sywat-btn-danger" onclick="sywatOpenPurgeModal()">🗑️ Reset Members</button>
+                                    <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-open-import">📥 Import Members</button>
+                                    <button type="button" class="sywat-btn sywat-btn-danger" data-sywat-action="members-open-purge">🗑️ Reset Members</button>
                                 <?php endif; ?>
-                                <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" onclick="sywatOpenAddMemberModal()">Add Member</button>
+                                <button type="button" class="sywat-btn sywat-btn-success sywat-btn-icon-add" data-sywat-action="members-open-add-member">Add Member</button>
                             </div>
                         </div>
 
@@ -497,7 +487,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                             <div class="sywat-table-header-left">
                                 <div class="sywat-filter-field">
                                     <label for="sywat_member_status_filter">FILTER</label>
-                                    <select id="sywat_member_status_filter" onchange="sywatApplyMemberSearch()" class="sywat-select-filter">
+                                    <select id="sywat_member_status_filter" data-sywat-action="members-filter-directory" class="sywat-select-filter">
                                         <option value="">-- All Statuses &amp; Types --</option>
                                         <option value="active">🟢 Active Only</option>
                                         <option value="expired">⚪ Expired Only</option>
@@ -525,8 +515,8 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                             </div>
                             <div class="sywat-table-header-controls">
                                 <div class="sywat-search-input-group">
-                                    <input type="text" id="sywat_member_search_input" oninput="sywatApplyMemberSearch()" placeholder="Search archers..." autocomplete="off" onkeydown="if(event.key === 'Enter') { event.preventDefault(); return false; }">
-                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatResetMemberSearch()">Clear</button>
+                                    <input type="text" id="sywat_member_search_input" data-sywat-action="members-filter-directory" placeholder="Search archers..." autocomplete="off">
+                                    <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-reset-member-search">Clear</button>
                                 </div>
                             </div>
                         </div>
@@ -588,7 +578,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                 $role_names_blob = '';
                                                 $role_names_list = array();
                                                 if ( ! empty( $arch['user_id'] ) && intval( $arch['user_id'] ) > 0 ) {
-                                                    $u_obj = get_userdata( intval( $arch['user_id'] ) );
+                                                    $u_obj = ( isset( $arch['wp_user_obj'] ) && $arch['wp_user_obj'] instanceof WP_User ) ? $arch['wp_user_obj'] : null;
                                                     if ( $u_obj && ! empty( $u_obj->roles ) ) {
                                                         foreach ( (array) $u_obj->roles as $r_slug ) {
                                                             $role_names_list[] = isset( $wp_role_names[ $r_slug ] ) ? $wp_role_names[ $r_slug ] : ucfirst( str_replace( '_', ' ', $r_slug ) );
@@ -645,28 +635,28 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                                                         <?php if ( $a_type === 'head' ): ?>
                                                             <a href="?tab=members&view=edit_member&edit_member_id=<?php echo esc_attr( $a_uid ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">View Household</a>
                                                             <?php if ( $can_assign_roles && (string) get_current_user_id() !== (string) $a_uid ): ?>
-                                                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(<?php echo is_numeric($a_uid) ? intval($a_uid) : 0; ?>, '<?php echo esc_js( $a_name ); ?>')">🔄 Change Household</button>
+                                                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" data-sywat-action="members-open-transfer" data-user-id="<?php echo is_numeric( $a_uid ) ? intval( $a_uid ) : 0; ?>" data-member-name="<?php echo esc_attr( $a_name ); ?>">🔄 Change Household</button>
                                                             <?php endif; ?>
                                                         <?php elseif ( $a_type === 'dependent' ): ?>
                                                             <a href="?tab=members&view=edit_member&edit_member_id=<?php echo esc_attr( $a_head_id ); ?>" class="sywat-btn sywat-btn-primary sywat-btn-icon-edit">View Household</a>
                                                             <?php if ( $can_assign_roles ): ?>
-                                                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(0, '<?php echo esc_js( $a_name ); ?>', '<?php echo esc_attr( $a_sys_id ); ?>')">🔄 Change Household</button>
+                                                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-sm sywat-mt-1" data-sywat-action="members-open-transfer" data-user-id="0" data-member-name="<?php echo esc_attr( $a_name ); ?>" data-system-id="<?php echo esc_attr( $a_sys_id ); ?>">🔄 Change Household</button>
                                                             <?php endif; ?>
                                                         <?php else: ?>
                                                             <?php if ( $can_assign_roles ): ?>
-                                                                <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-sm sywat-mt-1" onclick="sywatOpenTransferMemberModal(0, '<?php echo esc_js( $a_name ); ?>', '<?php echo esc_attr( $a_sys_id ); ?>')">🔗 Link Household</button>
+                                                                <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-sm sywat-mt-1" data-sywat-action="members-open-transfer" data-user-id="0" data-member-name="<?php echo esc_attr( $a_name ); ?>" data-system-id="<?php echo esc_attr( $a_sys_id ); ?>">🔗 Link Household</button>
                                                             <?php endif; ?>
                                                         <?php endif; ?>
 
                                                         <?php if ( $a_type === 'head' && (string) get_current_user_id() !== (string) $a_uid ): ?>
-                                                            <form method="post" action="?tab=members&subtab=directory" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to permanently delete member &quot;<?php echo esc_js( $a_name ); ?>&quot;? This action cannot be undone.');">
+                                                            <form method="post" action="?tab=members&subtab=directory" class="sywat-table-action-form" data-sywat-action="members-confirm-submit" data-confirm-message="<?php echo esc_attr( 'Are you sure you want to permanently delete member "' . $a_name . '"? This action cannot be undone.' ); ?>">
                                                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                                 <input type="hidden" name="sywat_action" value="delete_member">
                                                                 <input type="hidden" name="target_user_id" value="<?php echo esc_attr( $a_uid ); ?>">
                                                                 <button type="submit" class="sywat-btn sywat-btn-danger sywat-btn-icon-delete">Delete</button>
                                                             </form>
                                                         <?php elseif ( $a_type === 'dependent' ): ?>
-                                                            <form method="post" action="?tab=members&subtab=directory" class="sywat-table-action-form" onsubmit="return confirm('Are you sure you want to permanently delete dependent &quot;<?php echo esc_js( $a_name ); ?>&quot;? This action cannot be undone.');">
+                                                            <form method="post" action="?tab=members&subtab=directory" class="sywat-table-action-form" data-sywat-action="members-confirm-submit" data-confirm-message="<?php echo esc_attr( 'Are you sure you want to permanently delete dependent "' . $a_name . '"? This action cannot be undone.' ); ?>">
                                                                 <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                                                 <input type="hidden" name="sywat_action" value="delete_member">
                                                                 <input type="hidden" name="primary_user_id" value="<?php echo esc_attr( $a_head_id ); ?>">
