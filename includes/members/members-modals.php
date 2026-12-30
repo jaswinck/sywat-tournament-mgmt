@@ -3,9 +3,9 @@
  * Sub-Module: Member & Board Management Portal Modals
  * Path: includes/members/members-modals.php
  * Description: Renders modal overlay templates for quick member account creation, household profile updates (with automatic Assigned Host Shop visibility whenever a user holds sywat_shop_manager / sywat_shop_user or has a canonical shop assigned), dependent management, Gender and Pro selection, board position assignments, batch spreadsheet upload, 2-step audit preview overlays, protected test data purge overlays, live unassigned archer autocomplete search fields, dynamic target Head of Household autocomplete search fields, in-form governance card standalone account conversion drawer, and Roles Manager capability-gated system role and board position grids.
- * Compliance: Pure modal view layer — zero inline styles, zero embedded scripts, zero direct $wpdb/get_option()/get_user_meta() calls, omitted closing PHP tag. JS logic isolated to assets/js/sywat-members.js.
+ * Compliance: Pure modal view layer — zero inline styles, zero inline JS event handlers (delegated via data-sywat-action in assets/js/sywat-members.js), zero embedded scripts, zero direct $wpdb/get_option()/get_user_meta() calls, omitted closing PHP tag. JS logic isolated to assets/js/sywat-members.js.
  * Author: SYWAT Archery
- * Version: 6.3.0
+ * Version: 6.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -95,7 +95,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
             <div class="sywat-modal-content sywat-modal-lg">
                 <div class="sywat-modal-header no-print">
                     <h3>Create New Primary Member Account</h3>
-                    <button type="button" class="sywat-modal-close" onclick="sywatCloseAddMemberModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="members-close-add-member">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <form method="post" action="?tab=members&subtab=directory" id="sywat_add_member_form">
@@ -124,7 +124,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             </div>
                             <div class="sywat-field-group">
                                 <label>Phone Number</label>
-                                <input type="text" name="phone" oninput="sywatFormatPhoneInput(this)" placeholder="XXX-XXX-XXXX" maxlength="12">
+                                <input type="text" name="phone" data-sywat-action="members-format-phone" placeholder="XXX-XXX-XXXX" maxlength="12">
                             </div>
                         </div>
 
@@ -213,7 +213,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                             }
                                         ?>
                                         <label class="sywat-checkbox-label">
-                                            <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( $r_key, 'tfaa_member' ); ?> onchange="sywatToggleShopVisibility('sywat_add_member_form', 'sywat_add_shop_container')">
+                                            <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( $r_key, 'tfaa_member' ); ?> data-sywat-action="members-toggle-shop" data-form-id="sywat_add_member_form" data-container-id="sywat_add_shop_container">
                                             <?php echo esc_html( $r_details['name'] ); ?>
                                         </label>
                                     <?php endforeach; ?>
@@ -250,11 +250,11 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                         <div class="sywat-form-grid-2 sywat-mt-3">
                             <div class="sywat-field-group">
                                 <label>Initial Password *</label>
-                                <input type="password" id="sywat_add_pw" name="password" required oninput="sywatValidatePasswordRules('sywat_add_pw', 'sywat_add_pw_confirm', 'add_rule')">
+                                <input type="password" id="sywat_add_pw" name="password" required data-sywat-action="members-validate-password" data-pw-id="sywat_add_pw" data-confirm-id="sywat_add_pw_confirm" data-rule-prefix="add_rule">
                             </div>
                             <div class="sywat-field-group">
                                 <label>Confirm Password *</label>
-                                <input type="password" id="sywat_add_pw_confirm" name="confirm_password" required oninput="sywatValidatePasswordRules('sywat_add_pw', 'sywat_add_pw_confirm', 'add_rule')">
+                                <input type="password" id="sywat_add_pw_confirm" name="confirm_password" required data-sywat-action="members-validate-password" data-pw-id="sywat_add_pw" data-confirm-id="sywat_add_pw_confirm" data-rule-prefix="add_rule">
                             </div>
                         </div>
 
@@ -270,7 +270,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                         </div>
 
                         <div class="sywat-modal-actions">
-                            <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseAddMemberModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-add-member">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Member Profile</button>
                         </div>
                     </form>
@@ -290,7 +290,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                 <div class="sywat-modal-content sywat-modal-lg">
                     <div class="sywat-modal-header no-print">
                         <h3>Edit Head of Household: <?php echo esc_html( $edit_user_obj->display_name ); ?></h3>
-                        <button type="button" class="sywat-modal-close" onclick="sywatCloseEditPrimaryModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="members-close-edit-primary">&times;</button>
                     </div>
                     <div class="sywat-modal-body">
                         <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo intval( $edit_user_obj->ID ); ?>" id="sywat_edit_primary_form">
@@ -316,7 +316,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                 </div>
                                 <div class="sywat-field-group">
                                     <label>Phone Number</label>
-                                    <input type="text" name="phone" value="<?php echo esc_attr( $e_phone ); ?>" oninput="sywatFormatPhoneInput(this)" placeholder="XXX-XXX-XXXX" maxlength="12">
+                                    <input type="text" name="phone" value="<?php echo esc_attr( $e_phone ); ?>" data-sywat-action="members-format-phone" placeholder="XXX-XXX-XXXX" maxlength="12">
                                 </div>
                             </div>
 
@@ -409,7 +409,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                                 }
                                             ?>
                                             <label class="sywat-checkbox-label">
-                                                <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( in_array( $r_key, $c_roles, true ), true ); ?> onchange="sywatToggleShopVisibility('sywat_edit_primary_form', 'sywat_edit_primary_shop_container')">
+                                                <input type="checkbox" name="sywat_roles[]" value="<?php echo esc_attr( $r_key ); ?>" <?php checked( in_array( $r_key, $c_roles, true ), true ); ?> data-sywat-action="members-toggle-shop" data-form-id="sywat_edit_primary_form" data-container-id="sywat_edit_primary_shop_container">
                                                 <?php echo esc_html( $r_details['name'] ); ?>
                                             </label>
                                         <?php endforeach; ?>
@@ -446,11 +446,11 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             <div class="sywat-form-grid-2 sywat-mt-3">
                                 <div class="sywat-field-group">
                                     <label>Reset Password (Optional)</label>
-                                    <input type="password" id="sywat_edit_prim_pw" name="new_password" placeholder="Leave blank to keep current..." oninput="sywatValidatePasswordRules('sywat_edit_prim_pw', 'sywat_edit_prim_pw_confirm', 'edit_prim_rule')">
+                                    <input type="password" id="sywat_edit_prim_pw" name="new_password" placeholder="Leave blank to keep current..." data-sywat-action="members-validate-password" data-pw-id="sywat_edit_prim_pw" data-confirm-id="sywat_edit_prim_pw_confirm" data-rule-prefix="edit_prim_rule">
                                 </div>
                                 <div class="sywat-field-group">
                                     <label>Confirm New Password</label>
-                                    <input type="password" id="sywat_edit_prim_pw_confirm" name="confirm_new_password" placeholder="Confirm new password..." oninput="sywatValidatePasswordRules('sywat_edit_prim_pw', 'sywat_edit_prim_pw_confirm', 'edit_prim_rule')">
+                                    <input type="password" id="sywat_edit_prim_pw_confirm" name="confirm_new_password" placeholder="Confirm new password..." data-sywat-action="members-validate-password" data-pw-id="sywat_edit_prim_pw" data-confirm-id="sywat_edit_prim_pw_confirm" data-rule-prefix="edit_prim_rule">
                                 </div>
                             </div>
 
@@ -466,7 +466,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             </div>
 
                             <div class="sywat-modal-actions sywat-mt-4">
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseEditPrimaryModal()">Cancel</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-edit-primary">Cancel</button>
                                 <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Master Profile</button>
                             </div>
                         </form>
@@ -479,7 +479,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                 <div class="sywat-modal-content sywat-modal-lg">
                     <div class="sywat-modal-header no-print">
                         <h3>➕ Add Family Member to Household</h3>
-                        <button type="button" class="sywat-modal-close" onclick="sywatCloseAddDependentModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="members-close-add-dependent">&times;</button>
                     </div>
                     <div class="sywat-modal-body">
                         <form method="post" action="?tab=members&view=edit_member&edit_member_id=<?php echo intval( $edit_user_obj->ID ); ?>" id="sywat_add_dependent_form">
@@ -494,7 +494,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             <!-- LIVE ARCHER AUTOCOMPLETE SEARCH BOX -->
                             <div class="sywat-field-group sywat-mt-2 sywat-mb-3 sywat-autocomplete-wrapper">
                                 <label>🔍 Search Existing Unassigned Archer (Type Name or NFAA ID)</label>
-                                <input type="text" id="sywat_add_dep_autocomplete" placeholder="Start typing name to search unassigned pool..." autocomplete="off" oninput="sywatHandleArcherSearch(this)">
+                                <input type="text" id="sywat_add_dep_autocomplete" placeholder="Start typing name to search unassigned pool..." autocomplete="off" data-sywat-action="members-search-unassigned-archer">
                                 <div id="sywat_add_dep_autocomplete_results" class="sywat-autocomplete-results sywat-hidden"></div>
                             </div>
 
@@ -557,7 +557,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                 </div>
                                 <div class="sywat-field-group">
                                     <label>Contact Phone Number (Defaults to Primary Phone)</label>
-                                    <input type="text" name="phone" value="<?php echo esc_attr( $e_phone ); ?>" oninput="sywatFormatPhoneInput(this)" placeholder="XXX-XXX-XXXX" maxlength="12">
+                                    <input type="text" name="phone" value="<?php echo esc_attr( $e_phone ); ?>" data-sywat-action="members-format-phone" placeholder="XXX-XXX-XXXX" maxlength="12">
                                 </div>
                             </div>
 
@@ -593,7 +593,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             </div>
 
                             <div class="sywat-modal-actions sywat-mt-4">
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseAddDependentModal()">Cancel</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-add-dependent">Cancel</button>
                                 <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save &amp; Link Family Member</button>
                             </div>
                         </form>
@@ -630,7 +630,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                 <div class="sywat-modal-content sywat-modal-lg">
                     <div class="sywat-modal-header no-print">
                         <h3>✏️ Edit Family Sub-Profile: <?php echo esc_html( $d_name ); ?></h3>
-                        <button type="button" class="sywat-modal-close" onclick="sywatCloseEditDependentModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="members-close-edit-dependent">&times;</button>
                     </div>
                     <div class="sywat-modal-body">
                         <form method="post" action="<?php echo esc_url( $parent_edit_url ); ?>">
@@ -698,7 +698,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                 </div>
                                 <div class="sywat-field-group">
                                     <label>Contact Phone Number</label>
-                                    <input type="text" name="phone" value="<?php echo esc_attr( $d_phone ); ?>" oninput="sywatFormatPhoneInput(this)" placeholder="XXX-XXX-XXXX" maxlength="12">
+                                    <input type="text" name="phone" value="<?php echo esc_attr( $d_phone ); ?>" data-sywat-action="members-format-phone" placeholder="XXX-XXX-XXXX" maxlength="12">
                                 </div>
                             </div>
 
@@ -742,7 +742,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                             <strong>Promote this family member to an independent primary account with dedicated login credentials.</strong>
                                         </div>
                                     </div>
-                                    <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatTogglePromoteSection()">
+                                    <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-toggle-promote">
                                         Expand Form
                                     </button>
                                 </div>
@@ -760,19 +760,19 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                                         </div>
                                         <div class="sywat-field-group">
                                             <label>Initial Login Password (Optional)</label>
-                                            <input type="password" id="sywat_promote_pw" name="new_password" placeholder="Leave blank to auto-generate..." oninput="sywatValidatePasswordRules('sywat_promote_pw', 'sywat_promote_pw_confirm', 'promote_rule')">
+                                            <input type="password" id="sywat_promote_pw" name="new_password" placeholder="Leave blank to auto-generate..." data-sywat-action="members-validate-password" data-pw-id="sywat_promote_pw" data-confirm-id="sywat_promote_pw_confirm" data-rule-prefix="promote_rule">
                                         </div>
                                     </div>
 
                                     <div class="sywat-form-grid-2 sywat-mt-3">
                                         <div class="sywat-field-group">
                                             <label>Confirm Login Password</label>
-                                            <input type="password" id="sywat_promote_pw_confirm" name="confirm_new_password" placeholder="Confirm new password..." oninput="sywatValidatePasswordRules('sywat_promote_pw', 'sywat_promote_pw_confirm', 'promote_rule')">
+                                            <input type="password" id="sywat_promote_pw_confirm" name="confirm_new_password" placeholder="Confirm new password..." data-sywat-action="members-validate-password" data-pw-id="sywat_promote_pw" data-confirm-id="sywat_promote_pw_confirm" data-rule-prefix="promote_rule">
                                         </div>
                                     </div>
 
                                     <div class="sywat-mt-3 sywat-text-right">
-                                        <button type="submit" name="sywat_action" value="promote_dependent" class="sywat-btn sywat-btn-primary" onclick="return confirm('Convert <?php echo esc_js( $d_name ); ?> to a standalone Primary Account Holder? Their System ID and tournament score history will be preserved.');">
+                                        <button type="submit" name="sywat_action" value="promote_dependent" class="sywat-btn sywat-btn-primary" data-sywat-action="members-confirm-promote-dependent" data-member-name="<?php echo esc_attr( $d_name ); ?>">
                                             🚀 Confirm Account Conversion
                                         </button>
                                     </div>
@@ -781,7 +781,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
 
                             <!-- CLEAN MODAL FOOTER ACTIONS -->
                             <div class="sywat-modal-actions sywat-mt-4">
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseEditDependentModal()">Cancel</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-edit-dependent">Cancel</button>
                                 <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Update Family Sub-Profile</button>
                             </div>
                         </form>
@@ -795,7 +795,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
             <div class="sywat-modal-content sywat-modal-md">
                 <div class="sywat-modal-header no-print">
                     <h3>Assign Board Member Positions</h3>
-                    <button type="button" class="sywat-modal-close" onclick="sywatCloseAddBoardModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="members-close-add-board">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <form method="post" action="?tab=members&subtab=board">
@@ -827,7 +827,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                         </div>
 
                         <div class="sywat-modal-actions">
-                            <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseAddBoardModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-add-board">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Board Assignment</button>
                         </div>
                     </form>
@@ -847,7 +847,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                 <div class="sywat-modal-content sywat-modal-md">
                     <div class="sywat-modal-header no-print">
                         <h3>Edit Board Member: <?php echo esc_html( $edit_board_user_obj->display_name ); ?></h3>
-                        <button type="button" class="sywat-modal-close" onclick="sywatCloseEditBoardModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="members-close-edit-board">&times;</button>
                     </div>
                     <div class="sywat-modal-body">
                         <form method="post" action="?tab=members&subtab=board">
@@ -873,7 +873,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             </div>
 
                             <div class="sywat-modal-actions">
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="sywatCloseEditBoardModal()">Cancel</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="members-close-edit-board">Cancel</button>
                                 <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Update Positions</button>
                             </div>
                         </form>
@@ -887,7 +887,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
             <div class="sywat-modal-content sywat-modal-md">
                 <div class="sywat-modal-header no-print">
                     <h3>📥 Import Historical Archers Spreadsheet</h3>
-                    <button type="button" class="sywat-modal-close" onclick="sywatCloseImportModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="members-close-import">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <form method="post" action="?tab=members&subtab=directory" enctype="multipart/form-data" id="sywat_import_archers_form">
@@ -905,7 +905,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                         </div>
 
                         <div class="sywat-modal-actions sywat-mt-4">
-                            <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatCloseImportModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-close-import">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-primary" id="sywat_import_submit_btn">🔍 Audit &amp; Preview File</button>
                         </div>
                     </form>
@@ -939,7 +939,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                 <div class="sywat-modal-content sywat-modal-lg">
                     <div class="sywat-modal-header no-print">
                         <h3>📊 Archer Batch Import Audit Preview</h3>
-                        <button type="button" class="sywat-modal-close" onclick="sywatCloseImportPreviewModal()">&times;</button>
+                        <button type="button" class="sywat-modal-close" data-sywat-action="members-close-import-preview">&times;</button>
                     </div>
                     <div class="sywat-modal-body">
                         <div class="sywat-alert sywat-alert-info">
@@ -1078,7 +1078,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                             <input type="hidden" name="persistent_file_path" value="<?php echo esc_attr( $p_file_path ); ?>">
 
                             <div class="sywat-modal-actions sywat-mt-4">
-                                <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatCloseImportPreviewModal()">Cancel Import</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-close-import-preview">Cancel Import</button>
                                 <button type="submit" class="sywat-btn sywat-btn-primary" id="sywat_commit_submit_btn">🚀 Confirm &amp; Ingest <?php echo intval( $p_clean ); ?> Archers into Database</button>
                             </div>
                         </form>
@@ -1092,7 +1092,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
             <div class="sywat-modal-content sywat-modal-md">
                 <div class="sywat-modal-header no-print">
                     <h3>🗑️ Purge Batch Test Data</h3>
-                    <button type="button" class="sywat-modal-close" onclick="sywatClosePurgeModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="members-close-purge">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <form method="post" action="?tab=members&subtab=directory" id="sywat_purge_test_form">
@@ -1115,13 +1115,13 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
 
                         <div class="sywat-field-group sywat-mt-4">
                             <label class="sywat-checkbox-label">
-                                <input type="checkbox" id="sywat_purge_confirm_check" onchange="document.getElementById('sywat_purge_submit_btn').disabled = !this.checked;">
+                                <input type="checkbox" id="sywat_purge_confirm_check" data-sywat-action="members-toggle-purge-confirm">
                                 I understand this will delete standard test members while preserving all protected officers and shop managers.
                             </label>
                         </div>
 
                         <div class="sywat-modal-actions sywat-mt-4">
-                            <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatClosePurgeModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-close-purge">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-danger" id="sywat_purge_submit_btn" disabled>🗑️ Execute Data Purge</button>
                         </div>
                     </form>
@@ -1134,7 +1134,7 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
             <div class="sywat-modal-content sywat-modal-md">
                 <div class="sywat-modal-header no-print">
                     <h3>🔗 Link Archer to Household</h3>
-                    <button type="button" class="sywat-modal-close" onclick="sywatCloseTransferMemberModal()">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="members-close-transfer">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <form method="post" action="?tab=members&subtab=directory" id="sywat_transfer_member_form">
@@ -1155,14 +1155,14 @@ if ( ! function_exists( 'sywat_members_render_modals' ) ) {
                         <!-- DYNAMIC AS-YOU-TYPE HEAD OF HOUSEHOLD AUTOCOMPLETE SEARCH -->
                         <div class="sywat-field-group sywat-mt-4 sywat-autocomplete-wrapper">
                             <label>🔍 Search Target Head of Household (Type Name or NFAA ID) *</label>
-                            <input type="text" id="sywat_transfer_head_search" placeholder="Start typing name or NFAA ID..." autocomplete="off" oninput="sywatHandleHeadSearch(this)">
+                            <input type="text" id="sywat_transfer_head_search" placeholder="Start typing name or NFAA ID..." autocomplete="off" data-sywat-action="members-search-target-head">
                             <div id="sywat_transfer_head_search_results" class="sywat-autocomplete-results sywat-hidden"></div>
                         </div>
 
                         <div id="sywat_transfer_selected_head_display" class="sywat-mt-2 sywat-hidden"></div>
 
                         <div class="sywat-modal-actions sywat-mt-4">
-                            <button type="button" class="sywat-btn sywat-btn-secondary" onclick="sywatCloseTransferMemberModal()">Cancel</button>
+                            <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-close-transfer">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-primary" id="sywat_transfer_submit_btn" disabled>🚀 Confirm &amp; Link to Household</button>
                         </div>
                     </form>
