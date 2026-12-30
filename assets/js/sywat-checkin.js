@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin.js
  * Description: Coordinates instantaneous zero-reload Check-In, Edit & Walk-In modal lifecycles, per-line family-group dropdown population, client-side line / Needs Check-In / search filtering (with per-tournament sessionStorage persistence and smooth viewport orientation), and single-listener delegated data-sywat-action event routing across window.SYWAT.checkinMatcher and window.SYWAT.checkinRules.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, zero bare window.* function exports, class-based visibility (.sywat-hidden / .active / .sywat-btn-filter-active / .sywat-btn-secondary), delegated data-sywat-action listeners, zero document-level keydown listeners.
- * Version: 7.7.0
+ * Version: 7.8.8
  */
 
 (function() {
@@ -113,9 +113,10 @@
         defaultOpt.textContent = defaultLabel;
         famSelect.appendChild(defaultOpt);
 
-        const fams = (window.existingFamiliesByLine && window.existingFamiliesByLine[lineIdx])
-            ? window.existingFamiliesByLine[lineIdx]
+        const famMap = (window.SYWAT && window.SYWAT.checkinConfig && window.SYWAT.checkinConfig.existingFamiliesByLine)
+            ? window.SYWAT.checkinConfig.existingFamiliesByLine
             : {};
+        const fams = (famMap && famMap[lineIdx]) ? famMap[lineIdx] : {};
 
         Object.keys(fams).forEach(function(fid) {
             const opt = document.createElement('option');
@@ -1148,6 +1149,19 @@
             const matcher = getMatcher();
             if (typeof matcher.handleAutocomplete === 'function') {
                 matcher.handleAutocomplete(e.target);
+            }
+        }
+    });
+
+    // Single Delegated Submit Listener for Form Confirmations (Zero Inline onsubmit)
+    document.addEventListener('submit', function(e) {
+        const form = e.target && e.target.closest ? e.target.closest('form[data-sywat-action]') : null;
+        if (!form) return;
+
+        const action = form.getAttribute('data-sywat-action');
+        if (action === 'confirm-close-line') {
+            if (!window.confirm('Are you sure you want to close this line? All un-checked-in archers will be permanently marked as No Show.')) {
+                e.preventDefault();
             }
         }
     });
