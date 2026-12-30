@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Loader Shell
  * Path: includes/results/class-sywat-results.php
- * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs and loading separated helper, data, action, and view sub-modules.
- * Compliance: Output-buffered shortcode handler, zero HTML emitted at include time, zero inline styles, omitted closing PHP tag.
+ * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs, conditionally enqueueing assets/js/sywat-results.js, and loading separated helper, data, action, and view sub-modules.
+ * Compliance: Output-buffered shortcode handler, conditional footer JS enqueue (sywat-results, zero jQuery), zero HTML emitted at include time, zero inline styles, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 3.9.1
+ * Version: 3.10.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -33,6 +33,14 @@ add_shortcode( 'sywat_results', 'render_sywat_public_results_portal' );
  * @return string Buffered HTML output.
  */
 function render_sywat_public_results_portal() {
+    wp_enqueue_script(
+        'sywat-results',
+        SYWAT_PLUGIN_URL . 'assets/js/sywat-results.js',
+        array(),
+        defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '3.10.0',
+        true
+    );
+
     ob_start();
 
     $raw_view        = isset( $_REQUEST['view'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['view'] ) ) : 'tournaments';
