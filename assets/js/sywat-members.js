@@ -4,7 +4,7 @@
  * Description: Namespaced (window.SYWAT.members) vanilla JS controller handling member/board modals, real-time progress bar streams for chunked AJAX imports and test data purges, client-side phone formatting, password policy validation, dynamic shop visibility, apostrophe-safe delegated autocomplete search APIs (Head of Household & Unassigned Archers), live directory filtering, and notice auto-dismissal.
  * Compliance: Pure vanilla JS (zero jQuery), namespaced under window.SYWAT.members, localized window.sywatMembersData.ajaxUrl (zero hardcoded admin-ajax.php paths), delegated data-sywat-action listeners (zero injected onclick strings), zero inline style attributes.
  * Author: SYWAT Archery
- * Version: 5.5.0
+ * Version: 5.6.0
  */
 
 (function (window, document) {
@@ -1009,8 +1009,4 @@
 
     window.SYWAT.members = membersApi;
 
-    // Transitional global aliases for members-views.php / members-modals.php until Batch F Item 3 completes
-    Object.keys(membersApi).forEach(function (fnName) {
-        window[fnName] = membersApi[fnName];
-    });
 })(window, document);
