@@ -3,9 +3,9 @@
  * Module: Waitlist Queue Management & Family Cap Reconciliation Engine
  * Path: includes/waitlist/class-sywat-waitlist.php
  * Description: Central controller loader binding waitlist data access, per-line $75.00 Family Cap helpers, manual promote/move/remove action handlers, dedicated Waitlist Management Modal rendering, closed-line context injection, and conditional client script enqueuing.
- * Compliance: Zero HTML echo at include time, optimizer-safe filemtime() asset versioning, controller-only script enqueueing, omitted closing PHP tag.
+ * Compliance: Pure controller shell — zero HTML echo at include time, strict SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION asset registration (zero plugins_url() or hardcoded version fallbacks), conditional front-end loading via sywat_should_load_module_assets(), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 2.0.1
+ * Version: 2.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -19,7 +19,8 @@ require_once __DIR__ . '/waitlist-actions.php';
 require_once __DIR__ . '/waitlist-views.php';
 
 /**
- * Enqueue the namespaced Waitlist client script with cache-busting filemtime() versioning.
+ * Enqueue the namespaced Waitlist client script strictly via SYWAT_PLUGIN_URL
+ * with cache-busting filemtime()/SYWAT_PLUGIN_VERSION versioning.
  * Invoked automatically via wp_enqueue_scripts or by the Waitlist modal controller dispatcher.
  *
  * @return void
@@ -30,18 +31,14 @@ if ( ! function_exists( 'sywat_enqueue_waitlist_scripts' ) ) {
             return;
         }
 
+        if ( ! defined( 'SYWAT_PLUGIN_URL' ) || ! defined( 'SYWAT_PLUGIN_DIR' ) || ! defined( 'SYWAT_PLUGIN_VERSION' ) ) {
+            return;
+        }
+
         $rel_path = 'assets/js/sywat-waitlist.js';
-        $js_url   = defined( 'SYWAT_PLUGIN_URL' )
-            ? SYWAT_PLUGIN_URL . $rel_path
-            : plugins_url( '../../' . $rel_path, __FILE__ );
-
-        $js_file = defined( 'SYWAT_PLUGIN_DIR' )
-            ? SYWAT_PLUGIN_DIR . $rel_path
-            : dirname( dirname( __DIR__ ) ) . '/' . $rel_path;
-
-        $version = file_exists( $js_file )
-            ? (string) filemtime( $js_file )
-            : ( defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '2.0.1' );
+        $js_file  = SYWAT_PLUGIN_DIR . $rel_path;
+        $js_url   = SYWAT_PLUGIN_URL . $rel_path;
+        $version  = file_exists( $js_file ) ? (string) filemtime( $js_file ) : SYWAT_PLUGIN_VERSION;
 
         wp_enqueue_script( 'sywat-waitlist-js', $js_url, array(), $version, true );
     }
