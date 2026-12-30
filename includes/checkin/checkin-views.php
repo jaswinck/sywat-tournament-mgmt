@@ -3,9 +3,9 @@
  * Sub-Module: Check-In Desk Visual Views
  * Path: includes/checkin/checkin-views.php
  * Description: Pure view renderer for the Check-In Desk portal. Renders role-gated desk navigation tabs with URL-encoded sticky tournament carryover (preserving "&" in tournament titles), renders chronologically ordered Line Capacity Tracker with single-pass O(R) pre-indexed slot & waitlist counters and instant client-side line filter triggers, live AJAX status notice container (#sywat_desk_ajax_notice) and deterministic data-reg-id / data-tracker-* attributes for zero-reload Check-In & Undo Check-In DOM updates, Active Registered Archers section (#sywat_desk_archers_section) keeping the search & Needs Check-In toolbar visible on line selection, table formatted as "LastName, FirstName" consuming pre-formatted display & modal JSON payloads from includes/checkin/checkin-helpers.php for instantaneous zero-reload Check-In & Edit modals, single-button Needs Check-In / Show All view toggle, responsive mobile card labels, and the dedicated Waitlist Management Modal (#sywat_waitlist_modal) on demand (with retired Volunteer Hub back-navigation removed).
- * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero business/fee calculations, zero output at include time, zero inline styles, optimizer-safe data-sywat-action triggers, omitted closing PHP tag.
+ * Compliance: Pure view layer — zero database queries, zero option/meta lookups, zero business/fee calculations, zero output at include time, zero inline styles, optimizer-safe data-sywat-action triggers (zero inline JS event handlers), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.8.7
+ * Version: 7.8.8
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -330,7 +330,7 @@ if ( ! function_exists( 'sywat_desk_render_capacity_tracker' ) ) {
                                             <button type="submit" class="sywat-btn sywat-btn-secondary sywat-btn-icon-unlock">Reopen</button>
                                         </form>
                                     <?php else : ?>
-                                        <form method="post" onsubmit="return confirm('Are you sure you want to close this line? All un-checked-in archers will be permanently marked as No Show.');">
+                                        <form method="post" data-sywat-action="confirm-close-line">
                                             <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                                             <input type="hidden" name="sywat_action" value="close_line">
                                             <input type="hidden" name="target_line_idx" value="<?php echo esc_attr( $idx ); ?>">
