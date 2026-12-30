@@ -3,9 +3,9 @@
  * Sub-Module: Registration Engine Client Scripts Enqueuer
  * Path: includes/registration/registration-scripts.php
  * Description: Enqueues registration portal client scripts with filemtime() / SYWAT_PLUGIN_VERSION cache-busting and localizes the unified Member Directory + 18-Month TFAA shooter index (cached in a 10-minute date-keyed transient to eliminate per-load rebuild overhead), canonical given-name/nickname alias map, cached phone numbers, database-configured age divisions, active tournament pricing/round profiles, and O(R) pre-indexed First-Time/Lapsed Shooter promoter eligibility maps (skipping cross-tournament registration queries when promos are inactive).
- * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, O(R) pre-indexed promo eligibility (zero O(U x R) quadratic loops), date-keyed transient caching for unified shooter index, zero jQuery dependency, omitted closing PHP tag.
+ * Compliance: Pure script enqueuer — zero HTML echo, zero direct SQL queries, zero cross-shop global sywat_current_tournament reads, O(R) pre-indexed promo eligibility (zero O(U x R) quadratic loops), date-keyed transient caching for unified shooter index, zero jQuery dependency, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.3.0
+ * Version: 7.4.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -36,14 +36,27 @@ if ( ! function_exists( 'sywat_registration_resolve_script_tournament' ) ) {
         }
 
         $uid = get_current_user_id();
-        if ( $uid ) {
+        if ( $uid && function_exists( 'sywat_registration_get_raw_desk_context' ) && function_exists( 'sywat_registration_prepare_dropdown_tournaments' ) ) {
+            $raw_ctx = sywat_registration_get_raw_desk_context( $uid );
+            $dd      = sywat_registration_prepare_dropdown_tournaments(
+                isset( $raw_ctx['tournaments'] ) ? $raw_ctx['tournaments'] : array(),
+                isset( $raw_ctx['seasons'] ) ? $raw_ctx['seasons'] : array(),
+                isset( $raw_ctx['all_shops'] ) ? $raw_ctx['all_shops'] : array(),
+                isset( $raw_ctx['user_shop_id'] ) ? (string) $raw_ctx['user_shop_id'] : '',
+                '',
+                isset( $raw_ctx['saved_user_tourn'] ) ? (string) $raw_ctx['saved_user_tourn'] : ''
+            );
+            if ( ! empty( $dd['selected'] ) ) {
+                return trim( (string) $dd['selected'] );
+            }
+        } elseif ( $uid ) {
             $saved_t = trim( (string) get_user_meta( $uid, 'sywat_desk_selected_tournament', true ) );
             if ( $saved_t !== '' ) {
                 return $saved_t;
             }
         }
 
-        return trim( (string) get_option( 'sywat_current_tournament', '' ) );
+        return '';
     }
 }
 
