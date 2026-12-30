@@ -28,6 +28,7 @@
     var OPEN_CLASSES = ['active', 'sywat-modal-active'];
     var FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     var STATIC_IDS = ['sywat_capacity_overflow_modal', 'sywat_progress_modal'];
+
     var lastOpener = null;
     var openStack = [];
     var labelSeq = 0;
@@ -37,8 +38,7 @@
         for (var i = 0; i < OPEN_CLASSES.length; i++) {
             if (modal.classList.contains(OPEN_CLASSES[i])) return true;
         }
-        // Some modules toggle style.display directly.
-        return modal.style && modal.style.display && modal.style.display !== 'none';
+        return false;
     }
 
     function isVisible(el) {
@@ -66,11 +66,13 @@
         box.setAttribute('role', 'dialog');
         box.setAttribute('aria-modal', 'true');
         if (!box.hasAttribute('tabindex')) box.setAttribute('tabindex', '-1');
+
         var title = box.querySelector('.sywat-modal-header h1, .sywat-modal-header h2, .sywat-modal-header h3, .sywat-modal-header h4, h2, h3');
         if (title && !box.hasAttribute('aria-labelledby')) {
             if (!title.id) title.id = 'sywat-modal-title-' + (++labelSeq);
             box.setAttribute('aria-labelledby', title.id);
         }
+
         var closeBtn = modal.querySelector('.sywat-modal-close');
         if (closeBtn && !closeBtn.hasAttribute('aria-label')) closeBtn.setAttribute('aria-label', 'Close');
     }
@@ -89,15 +91,26 @@
         var target = null;
         var candidates = body.querySelectorAll(FOCUSABLE);
         for (var i = 0; i < candidates.length; i++) {
-            if (isVisible(candidates[i]) && !candidates[i].classList.contains('sywat-modal-close')) { target = candidates[i]; break; }
+            if (isVisible(candidates[i]) && !candidates[i].classList.contains('sywat-modal-close')) {
+                target = candidates[i];
+                break;
+            }
         }
         var el = target || box;
-        try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+        try {
+            el.focus({ preventScroll: true });
+        } catch (e) {
+            el.focus();
+        }
         // The open transition may still be running (visibility hidden), retry once.
         if (!modal.contains(document.activeElement)) {
             setTimeout(function () {
                 if (isOpen(modal) && !modal.contains(document.activeElement)) {
-                    try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+                    try {
+                        el.focus({ preventScroll: true });
+                    } catch (e) {
+                        el.focus();
+                    }
                 }
             }, 250);
         }
@@ -108,7 +121,9 @@
         for (var i = 0; i < modals.length; i++) enhance(modals[i]);
 
         // Maintain open order: keep existing order, append newly opened.
-        openStack = openStack.filter(function (m) { return document.body.contains(m) && isOpen(m); });
+        openStack = openStack.filter(function (m) {
+            return document.body.contains(m) && isOpen(m);
+        });
         for (var j = 0; j < modals.length; j++) {
             if (isOpen(modals[j]) && openStack.indexOf(modals[j]) === -1) openStack.push(modals[j]);
         }
@@ -121,7 +136,11 @@
         if (top) {
             focusInto(top);
         } else if (lastOpener && document.body.contains(lastOpener)) {
-            try { lastOpener.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+            try {
+                lastOpener.focus({ preventScroll: true });
+            } catch (e) {
+                /* ignore */
+            }
             lastOpener = null;
         }
     }
@@ -130,7 +149,10 @@
     function scheduleSync() {
         if (scheduled) return;
         scheduled = true;
-        (window.requestAnimationFrame || setTimeout)(function () { scheduled = false; sync(); });
+        (window.requestAnimationFrame || setTimeout)(function () {
+            scheduled = false;
+            sync();
+        });
     }
 
     function closeModal(modal) {
@@ -144,7 +166,10 @@
                 var b = buttons[i];
                 if (b.closest('.sywat-modal-backdrop') !== modal) continue;
                 var txt = (b.textContent || '').replace(/[^A-Za-z]/g, '').toLowerCase();
-                if (txt === 'cancel' || txt === 'close') { ctrl = b; break; }
+                if (txt === 'cancel' || txt === 'close') {
+                    ctrl = b;
+                    break;
+                }
             }
         }
         if (ctrl) ctrl.click();
@@ -163,12 +188,18 @@
         if (e.key === 'Tab') {
             var box = top.querySelector('.sywat-modal-content') || top;
             var items = Array.prototype.filter.call(box.querySelectorAll(FOCUSABLE), isVisible);
-            if (!items.length) { e.preventDefault(); return; }
-            var first = items[0], last = items[items.length - 1];
+            if (!items.length) {
+                e.preventDefault();
+                return;
+            }
+            var first = items[0],
+                last = items[items.length - 1];
             if (e.shiftKey && (document.activeElement === first || !box.contains(document.activeElement))) {
-                e.preventDefault(); last.focus();
+                e.preventDefault();
+                last.focus();
             } else if (!e.shiftKey && (document.activeElement === last || !box.contains(document.activeElement))) {
-                e.preventDefault(); first.focus();
+                e.preventDefault();
+                first.focus();
             }
         }
     });
@@ -186,12 +217,16 @@
                 for (var i = 0; i < records.length; i++) {
                     var r = records[i];
                     if (r.type === 'attributes') {
-                        if (r.target.classList && r.target.classList.contains('sywat-modal-backdrop')) { scheduleSync(); return; }
+                        if (r.target.classList && r.target.classList.contains('sywat-modal-backdrop')) {
+                            scheduleSync();
+                            return;
+                        }
                     } else if (r.addedNodes.length || r.removedNodes.length) {
-                        scheduleSync(); return;
+                        scheduleSync();
+                        return;
                     }
                 }
-            }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style'] });
+            }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
         }
     }
 
