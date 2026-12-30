@@ -4,7 +4,7 @@
  * Description: Manages Add/Edit Tournament modal auto-naming, shop capacity & default line templates, progressive-disclosure per-tournament registration link rows, season-filtered pricing formats, standardized 30-minute AM/PM shooting line dropdown repeaters & duplicate validation, table filters, and asynchronous TFAA scorecard batch sync.
  * Compliance: Vanilla JS only (zero jQuery), namespaced under window.SYWAT.tournaments with legacy attribute compatibility aliases, delegated data-sywat-action listeners, class-based visibility (.active / .sywat-hidden).
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.6.0
  */
 
 (function () {
@@ -246,7 +246,7 @@
         const tr = document.createElement('tr');
         tr.innerHTML =
             '<td>' +
-                '<select name="line_days[]" onchange="checkTournamentLineDuplicate(this);">' +
+                '<select name="line_days[]" data-sywat-action="tourn-check-line-duplicate">' +
                     '<option value="" disabled>-- Select --</option>' +
                     '<option value="Friday">Friday</option>' +
                     '<option value="Saturday">Saturday</option>' +
@@ -254,7 +254,7 @@
                 '</select>' +
             '</td>' +
             '<td>' +
-                '<select name="line_times[]" required onchange="checkTournamentLineDuplicate(this);">' +
+                '<select name="line_times[]" required data-sywat-action="tourn-check-line-duplicate">' +
                     buildStandardLineTimeOptionsHtml(resolvedTime) +
                 '</select>' +
             '</td>' +
@@ -265,7 +265,7 @@
                 '<input type="number" name="cap_cub[]" min="0" class="sywat-col-num-input" required>' +
             '</td>' +
             '<td class="sywat-col-center">' +
-                '<button type="button" class="sywat-btn sywat-btn-danger sywat-btn-sm" onclick="removeTournamentLineRow(this)">Remove</button>' +
+                '<button type="button" class="sywat-btn sywat-btn-danger sywat-btn-sm" data-sywat-action="tourn-remove-line-row">Remove</button>' +
             '</td>';
 
         const daySelect   = tr.querySelector('select[name="line_days[]"]');
@@ -925,6 +925,134 @@
     } else {
         initTournamentsModule();
     }
+
+    // Delegated click handler for Tournament & Season modals, filters, and line repeaters (Zero Inline onclick)
+    document.addEventListener('click', function (e) {
+        const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        if (!target) {
+            return;
+        }
+        const action = target.getAttribute('data-sywat-action');
+        switch (action) {
+            case 'tourn-open-tfaa-sync':
+                sywatOpenTfaaSyncModal();
+                break;
+            case 'tourn-close-tfaa-sync':
+                sywatCloseTfaaSyncModal();
+                break;
+            case 'tourn-open-import-schedule':
+                openImportScheduleModal();
+                break;
+            case 'tourn-close-import-schedule':
+                closeImportScheduleModal();
+                break;
+            case 'tourn-open-add':
+                openAddTournamentModal();
+                break;
+            case 'tourn-close-add':
+                closeAddTournamentModal();
+                break;
+            case 'tourn-reset-filters':
+                sywatResetTournamentFilters();
+                break;
+            case 'tourn-toggle-name-lock':
+                sywatToggleTournamentNameLock(target);
+                break;
+            case 'tourn-add-line-row':
+                addTournamentLineRow();
+                break;
+            case 'tourn-remove-line-row':
+                removeTournamentLineRow(target);
+                break;
+            case 'tourn-close-delegated-modal':
+                closeSywatModal();
+                break;
+            case 'tourn-open-add-season':
+                openAddSeasonModal();
+                break;
+            case 'tourn-close-add-season':
+                closeAddSeasonModal();
+                break;
+            case 'tourn-reset-season-search': {
+                const input = document.getElementById('sywat_season_search_input');
+                if (input) {
+                    input.value = '';
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                break;
+            }
+        }
+    });
+
+    // Delegated change handler for season switcher, filters, auto-naming, and duplicate line checks (Zero Inline onchange)
+    document.addEventListener('change', function (e) {
+        const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        if (!target) {
+            return;
+        }
+        const action = target.getAttribute('data-sywat-action');
+        if (action === 'tourn-submit-season-form') {
+            if (target.form) {
+                target.form.submit();
+            }
+        } else if (action === 'tourn-filter-list') {
+            sywatApplyTournamentFilters();
+        } else if (action === 'tourn-auto-generate-name') {
+            sywatAutoGenerateTournamentName();
+        } else if (action === 'tourn-start-date-change') {
+            sywatAutoGenerateTournamentName();
+            sywatAutoPopulateEndDate();
+        } else if (action === 'tourn-check-line-duplicate') {
+            checkTournamentLineDuplicate(target);
+        }
+    });
+
+    // Delegated input handler for live search and custom tournament name tracking (Zero Inline oninput)
+    document.addEventListener('input', function (e) {
+        const target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        if (!target) {
+            return;
+        }
+        const action = target.getAttribute('data-sywat-action');
+        if (action === 'tourn-filter-list') {
+            sywatApplyTournamentFilters();
+        } else if (action === 'tourn-mark-name-customized') {
+            sywatMarkNameAsCustomized();
+        }
+    });
+
+    // Delegated submit handler for apostrophe-safe confirmation prompts and line validation (Zero Inline onsubmit)
+    document.addEventListener('submit', function (e) {
+        const form = e.target && e.target.closest ? e.target.closest('form[data-sywat-action]') : null;
+        if (!form) {
+            return;
+        }
+        const action = form.getAttribute('data-sywat-action');
+        if (action === 'tourn-confirm-submit') {
+            const msg = form.getAttribute('data-confirm-message') || 'Are you sure you want to proceed?';
+            if (!window.confirm(msg)) {
+                e.preventDefault();
+            }
+        } else if (action === 'tourn-validate-lines') {
+            if (!validateTournamentLines()) {
+                e.preventDefault();
+            }
+        }
+    });
+
+    // Scoped Enter-key prevention on live search inputs (zero global Escape/modal keydown handling)
+    document.addEventListener('DOMContentLoaded', function () {
+        ['sywat_tournament_search_input', 'sywat_season_search_input'].forEach(function (id) {
+            const input = document.getElementById(id);
+            if (input) {
+                input.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                    }
+                });
+            }
+        });
+    });
 
     // Namespaced Public API (Section IV.1)
     window.SYWAT.tournaments = {
