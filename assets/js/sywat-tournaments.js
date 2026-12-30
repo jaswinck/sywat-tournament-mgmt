@@ -2,9 +2,9 @@
  * SYWAT Archery - Master Tournament & Season Management Client Engine
  * Path: assets/js/sywat-tournaments.js
  * Description: Manages Add/Edit Tournament modal auto-naming, shop capacity & default line templates, progressive-disclosure per-tournament registration link rows, season-filtered pricing formats, standardized 30-minute AM/PM shooting line dropdown repeaters & duplicate validation, table filters, and asynchronous TFAA scorecard batch sync.
- * Compliance: Vanilla JS only (zero jQuery), namespaced under window.SYWAT.tournaments with legacy attribute compatibility aliases, delegated data-sywat-action listeners, class-based visibility (.active / .sywat-hidden).
+ * Compliance: Vanilla JS only (zero jQuery), strictly namespaced under window.SYWAT.tournaments (zero bare window.* global exports, zero inline JS handlers), delegated data-sywat-action listeners, class-based visibility (.active / .sywat-hidden).
  * Author: SYWAT Archery
- * Version: 7.6.0
+ * Version: 7.7.0
  */
 
 (function () {
@@ -1085,25 +1085,4 @@
         closeTfaaSyncModal: sywatCloseTfaaSyncModal
     };
 
-    // Legacy Global Compatibility Aliases (Strictly for Existing HTML Attribute Handlers)
-    window.sywatMarkNameAsCustomized       = sywatMarkNameAsCustomized;
-    window.sywatToggleTournamentNameLock   = sywatToggleTournamentNameLock;
-    window.sywatAutoPopulateEndDate        = sywatAutoPopulateEndDate;
-    window.sywatAutoGenerateTournamentName = sywatAutoGenerateTournamentName;
-    window.openAddTournamentModal          = openAddTournamentModal;
-    window.closeAddTournamentModal         = closeAddTournamentModal;
-    window.openAddSeasonModal              = openAddSeasonModal;
-    window.closeAddSeasonModal             = closeAddSeasonModal;
-    window.openImportScheduleModal         = openImportScheduleModal;
-    window.closeImportScheduleModal        = closeImportScheduleModal;
-    window.closeSywatModal                 = closeSywatModal;
-    window.checkTournamentLineDuplicate    = checkTournamentLineDuplicate;
-    window.addTournamentLineRow            = addTournamentLineRow;
-    window.removeTournamentLineRow         = removeTournamentLineRow;
-    window.validateTournamentLines         = validateTournamentLines;
-    window.sywatApplyTournamentFilters     = sywatApplyTournamentFilters;
-    window.sywatResetTournamentFilters     = sywatResetTournamentFilters;
-    window.sywatOpenTfaaSyncModal          = sywatOpenTfaaSyncModal;
-    window.sywatRunTfaaBatchSync           = sywatRunTfaaBatchSync;
-    window.sywatCloseTfaaSyncModal         = sywatCloseTfaaSyncModal;
 })();
