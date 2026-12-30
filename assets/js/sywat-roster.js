@@ -2,8 +2,8 @@
  * SYWAT Archery - Archer Roster Management & Edit Modal Engine
  * Path: assets/js/sywat-roster.js
  * Description: Manages the Registered Archer Roster workspace with flicker-free client-side shooting line & live name search filtering, instantaneous client-side Edit Archer modal population from serialized row JSON payloads (eliminating HTTP page-reload flashes), line-scoped family group assignments, multi-round pricing & live balance synchronization, Promotional Free Entry status display, single-prompt confirmations, and database-driven shooting style & age division rule enforcement.
- * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, delegated event listeners, class-based visibility (.active / .sywat-hidden).
- * Version: 7.3.1
+ * Compliance: Vanilla JS only (zero jQuery), strictly namespaced under window.SYWAT.roster (zero bare window.* global exports), zero element.style.* mutations, delegated event listeners, class-based visibility (.active / .sywat-hidden).
+ * Version: 7.4.0
  */
 
 (function() {
@@ -748,15 +748,6 @@
         applyFilters: applyRosterFilters,
         applySearchFilter: applyRosterSearchFilter
     };
-
-    // Legacy global aliases for backward compatibility with existing modal markup
-    window.updateRosterEditFamilyOptions      = updateRosterEditFamilyOptions;
-    window.openEditArcherModal                = openEditArcherModal;
-    window.closeEditArcherModal               = closeEditArcherModal;
-    window.updatePaidStatusDisplay            = updatePaidStatusDisplay;
-    window.sywatRosterHandleStyleRestrictions = handleStyleRestrictions;
-    window.sywatRosterHandleStyleChange       = handleStyleChange;
-    window.sywatRosterHandleDivisionChange    = handleDivisionChange;
 
     // Delegated Click Listener (Optimizer-Safe — Section IV.1)
     document.addEventListener('click', function(event) {
