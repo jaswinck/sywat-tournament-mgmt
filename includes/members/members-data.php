@@ -5,7 +5,7 @@
  * Description: Centralized data layer for the Member Management sub-module. Handles WP_User queries, bulk scalar SQL pre-fetching with transient caching for 10,000+ record scalability, O(1) in-memory hashtable index generation, unified flat archer dataset generation (combining primary WP_User accounts, household dependent sub-profiles, and unassigned pool archers) with hoisted "LastName, FirstName" surname sort keys while preserving canonical "FirstName LastName" display_name values, O(1) member record lookup by exact and First+Last name/contact, hierarchy-sorted board member retrieval (merging position meta and officer role accounts), and pure statistical calculation engines for TFAA membership counts.
  * Compliance: Zero HTML layout output. Pure data arrays and scalar return values. Adheres to Dual Data & Helper File Separation Mandate. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 6.4.0
+ * Version: 6.5.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -1186,5 +1186,117 @@ if ( ! function_exists( 'sywat_promote_dependent_to_primary' ) ) {
 
         sywat_delete_household_dependent( $primary_user_id, $system_id );
         return $new_user_id;
+    }
+}
+
+if ( ! function_exists( 'sywat_get_members_portal_view_context' ) ) {
+    /**
+     * Centralizes WP user, multi-key lookup, Head-of-Household profile meta, and bulk board-member
+     * phone hydration for includes/members/members-views.php so the view layer performs zero direct
+     * get_userdata(), get_users(), or get_user_meta() calls.
+     *
+     * @param mixed  $edit_target_id Requested WP User ID, NFAA ID, or System ID.
+     * @param string $edit_system_id Optional dependent System ID being edited.
+     * @param int    $edit_board_id  Optional board member WP User ID being edited.
+     * @param array  $board_members  Optional pre-fetched list of WP_User board members for bulk phone hydration.
+     * @return array                 Hydrated context array for members-views.php.
+     */
+    function sywat_get_members_portal_view_context( $edit_target_id, $edit_system_id = '', $edit_board_id = 0, $board_members = array() ) {
+        global $wpdb;
+
+        // 1. Multi-key user resolution (WP User ID, System ID, NFAA ID, or TFAA ID)
+        $edit_user_obj = null;
+        if ( ! empty( $edit_target_id ) ) {
+            if ( is_numeric( $edit_target_id ) ) {
+                $edit_user_obj = get_userdata( intval( $edit_target_id ) );
+            }
+            if ( ! $edit_user_obj ) {
+                $meta_users = get_users( array(
+                    'meta_query' => array(
+                        'relation' => 'OR',
+                        array( 'key' => 'sywat_system_id', 'value' => $edit_target_id ),
+                        array( 'key' => 'sywat_nfaa_number', 'value' => $edit_target_id ),
+                        array( 'key' => 'sywat_tfaa_number', 'value' => $edit_target_id ),
+                    ),
+                    'number' => 1,
+                ) );
+                if ( ! empty( $meta_users ) ) {
+                    $edit_user_obj = $meta_users[0];
+                }
+            }
+        }
+
+        // 2. Dependent sub-profile lookup (if editing a household dependent)
+        $edit_dep_subprofile = ( $edit_user_obj && ! empty( $edit_system_id ) && function_exists( 'sywat_get_household_dependent_by_system_id' ) )
+            ? sywat_get_household_dependent_by_system_id( $edit_user_obj->ID, $edit_system_id )
+            : null;
+
+        // 3. Board member edit target lookup
+        $edit_board_id       = intval( $edit_board_id );
+        $edit_board_user_obj = ( $edit_board_id > 0 ) ? get_userdata( $edit_board_id ) : null;
+
+        // 4. Head-of-Household profile meta hydration (when viewing edit_member)
+        $hoh_meta = array(
+            'phone'          => '',
+            'gender'         => '',
+            'is_pro'         => '',
+            'dob'            => '',
+            'accommodations' => '',
+            'address_1'      => '',
+            'address_2'      => '',
+            'city'           => '',
+            'state'          => '',
+            'zip'            => '',
+        );
+
+        if ( $edit_user_obj instanceof WP_User ) {
+            $uid = intval( $edit_user_obj->ID );
+            $hoh_meta = array(
+                'phone'          => (string) get_user_meta( $uid, 'sywat_phone', true ),
+                'gender'         => (string) get_user_meta( $uid, 'sywat_gender', true ),
+                'is_pro'         => (string) get_user_meta( $uid, 'sywat_is_pro', true ),
+                'dob'            => (string) get_user_meta( $uid, 'sywat_dob', true ),
+                'accommodations' => (string) get_user_meta( $uid, 'sywat_accommodations', true ),
+                'address_1'      => (string) get_user_meta( $uid, 'sywat_address_1', true ),
+                'address_2'      => (string) get_user_meta( $uid, 'sywat_address_2', true ),
+                'city'           => (string) get_user_meta( $uid, 'sywat_city', true ),
+                'state'          => (string) get_user_meta( $uid, 'sywat_state', true ),
+                'zip'            => (string) get_user_meta( $uid, 'sywat_zip', true ),
+            );
+        }
+
+        // 5. Bulk scalar board-member phone hydration (single query, zero N+1 inside view loop)
+        $board_phones = array();
+        if ( is_array( $board_members ) && ! empty( $board_members ) ) {
+            $bm_ids = array();
+            foreach ( $board_members as $bm ) {
+                if ( $bm instanceof WP_User ) {
+                    $bm_ids[] = intval( $bm->ID );
+                }
+            }
+            $bm_ids = array_values( array_unique( array_filter( $bm_ids ) ) );
+            if ( ! empty( $bm_ids ) ) {
+                $placeholders = implode( ',', array_fill( 0, count( $bm_ids ), '%d' ) );
+                $phone_rows   = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT user_id, meta_value FROM {$wpdb->usermeta} WHERE meta_key = 'sywat_phone' AND user_id IN ($placeholders)",
+                        $bm_ids
+                    )
+                );
+                if ( is_array( $phone_rows ) ) {
+                    foreach ( $phone_rows as $pr ) {
+                        $board_phones[ intval( $pr->user_id ) ] = (string) $pr->meta_value;
+                    }
+                }
+            }
+        }
+
+        return array(
+            'edit_user_obj'       => $edit_user_obj,
+            'edit_dep_subprofile' => $edit_dep_subprofile,
+            'edit_board_user_obj' => $edit_board_user_obj,
+            'hoh_meta'            => $hoh_meta,
+            'board_phones'        => $board_phones,
+        );
     }
 }
