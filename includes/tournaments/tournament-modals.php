@@ -5,7 +5,7 @@
  * Description: Pure view layer rendering the streamlined Add/Edit Tournament modal (with Season-filtered Pricing & Round Format selection, per-tournament Public Online Registration On/Off & lead-time overrides inherited from host shop defaults, External Online Registration Links, standardized 30-minute AM/PM shooting line dropdowns, shop-default line reset, and active-only shop event sequence counting), Bulk Schedule Import & Dry-Run Preview modals (reading preview state exclusively via sywat_tournaments_get_pending_schedule_import() with CSRF nonce-protected cancel form), tournament-scoped Roster/Invoice/Print modal container, and TFAA Sync Progress modal.
  * Compliance: Pure view layer — zero $wpdb queries, zero get_option()/update_option(), zero get_transient()/delete_transient(), zero $_POST state mutations, zero inline style attributes, zero embedded script blocks, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.19.1
+ * Version: 7.20.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -294,10 +294,10 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                         <h3>🎯 <?php echo $is_edit_mode ? 'Edit Tournament Configuration' : 'Create New Tournament'; ?></h3>
                         <div class="sywat-subtitle">Set up tournament details, dates, round pricing formats, public online registration, registration links, and shooting line capacity limits.</div>
                     </div>
-                    <button type="button" class="sywat-modal-close" onclick="closeAddTournamentModal()" aria-label="Close Tournament Configuration Modal">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="tourn-close-add" aria-label="Close Tournament Configuration Modal">&times;</button>
                 </div>
 
-                <form method="post" action="?tab=manage" id="sywat_tournament_config_form" onsubmit="return validateTournamentLines();">
+                <form method="post" action="?tab=manage" id="sywat_tournament_config_form" data-sywat-action="tourn-validate-lines">
                     <div class="sywat-modal-body">
                         <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
                         <input type="hidden" name="sywat_action" value="save_tournament">
@@ -319,7 +319,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                                            data-default-lines="<?php echo esc_attr( wp_json_encode( $default_lines ) ); ?>">
                                     <input type="text" value="<?php echo esc_attr( $shop_display_name ); ?>" readonly class="sywat-input-disabled-calc">
                                 <?php elseif ( $can_manage_seasons ) : ?>
-                                    <select name="shop_id" id="sywat_modal_shop_id" onchange="sywatAutoGenerateTournamentName()" required>
+                                    <select name="shop_id" id="sywat_modal_shop_id" data-sywat-action="tourn-auto-generate-name" required>
                                         <option value="" <?php selected( empty( $edit_t_shop ), true ); ?>>Select Shop</option>
                                         <?php foreach ( $all_shops as $s_id => $s_name ) : ?>
                                             <?php
@@ -382,7 +382,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                             <div class="sywat-form-grid-2 sywat-grid-compact">
                                 <div class="sywat-field-group">
                                     <label>Start Date *</label>
-                                    <input type="date" name="start_date" id="sywat_modal_start_date" value="<?php echo esc_attr( $edit_t_start ); ?>" onchange="sywatAutoGenerateTournamentName()" required>
+                                    <input type="date" name="start_date" id="sywat_modal_start_date" value="<?php echo esc_attr( $edit_t_start ); ?>" data-sywat-action="tourn-auto-generate-name" required>
                                 </div>
                                 <div class="sywat-field-group">
                                     <label>End Date (Optional)</label>
@@ -417,14 +417,14 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                                            id="sywat_modal_tournament_name"
                                            value="<?php echo esc_attr( $edit_t_target ); ?>"
                                            placeholder="Select shop and date to auto-generate..."
-                                           oninput="sywatMarkNameAsCustomized()"
+                                           data-sywat-action="tourn-mark-name-customized"
                                            <?php echo ( $is_edit_mode ? ( ! $can_manage_seasons ? 'readonly class="sywat-input-disabled-calc"' : '' ) : 'readonly class="sywat-input-disabled-calc"' ); ?>
                                            required>
                                     <?php if ( ! $is_edit_mode && $can_manage_seasons ) : ?>
                                         <button type="button"
                                                 id="sywat_toggle_name_lock_btn"
                                                 class="sywat-btn sywat-btn-secondary"
-                                                onclick="sywatToggleTournamentNameLock(this)">🔒 Locked</button>
+                                                data-sywat-action="tourn-toggle-name-lock">🔒 Locked</button>
                                     <?php endif; ?>
                                 </div>
                             </div>
@@ -532,7 +532,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                             <h2>📋 Shooting Lines & Capacity Templates</h2>
                             <div class="sywat-table-header-actions">
                                 <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="reset-tourn-lines">Reset to Shop Defaults</button>
-                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-add" onclick="addTournamentLineRow()">Add New Line</button>
+                                <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-add" data-sywat-action="tourn-add-line-row">Add New Line</button>
                             </div>
                         </div>
 
@@ -575,7 +575,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                                         ?>
                                         <tr>
                                             <td>
-                                                <select name="line_days[]" onchange="checkTournamentLineDuplicate(this);">
+                                                <select name="line_days[]" data-sywat-action="tourn-check-line-duplicate">
                                                     <option value="" disabled <?php selected( empty( $day_val ), true ); ?>>-- Select --</option>
                                                     <option value="Friday" <?php selected( $day_val, 'Friday' ); ?>>Friday</option>
                                                     <option value="Saturday" <?php selected( $day_val, 'Saturday' ); ?>>Saturday</option>
@@ -583,7 +583,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                                                 </select>
                                             </td>
                                             <td>
-                                                <select name="line_times[]" required onchange="checkTournamentLineDuplicate(this);">
+                                                <select name="line_times[]" required data-sywat-action="tourn-check-line-duplicate">
                                                     <?php
                                                         if ( function_exists( 'sywat_render_line_time_options' ) ) {
                                                             echo sywat_render_line_time_options( $time_val );
@@ -600,7 +600,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                                                 <input type="number" name="cap_cub[]" value="<?php echo esc_attr( $cap_cub ); ?>" min="0" class="sywat-col-num-input" required>
                                             </td>
                                             <td class="sywat-col-center">
-                                                <button type="button" class="sywat-btn sywat-btn-danger sywat-btn-sm" onclick="removeTournamentLineRow(this)">Remove</button>
+                                                <button type="button" class="sywat-btn sywat-btn-danger sywat-btn-sm" data-sywat-action="tourn-remove-line-row">Remove</button>
                                             </td>
                                         </tr>
                                     <?php endforeach; ?>
@@ -610,7 +610,7 @@ if ( ! function_exists( 'sywat_render_add_edit_tournament_modal' ) ) {
                     </div>
 
                     <div class="sywat-modal-footer">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="closeAddTournamentModal()">Cancel</button>
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="tourn-close-add">Cancel</button>
                         <button type="submit" name="sywat_action" value="save_tournament" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Tournament Configuration</button>
                     </div>
                 </form>
@@ -650,7 +650,7 @@ if ( ! function_exists( 'sywat_render_import_schedule_modal' ) ) {
                         <h3>📁 Bulk Import Season Schedule</h3>
                         <div class="sywat-subtitle">Upload a 7-column Excel (.xlsx) or CSV file to build the season schedule and line templates in one click.</div>
                     </div>
-                    <button type="button" class="sywat-modal-close" onclick="closeImportScheduleModal()" aria-label="Close Bulk Import Schedule Modal">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="tourn-close-import-schedule" aria-label="Close Bulk Import Schedule Modal">&times;</button>
                 </div>
                 <form method="post" action="?tab=manage" enctype="multipart/form-data">
                     <div class="sywat-modal-body">
@@ -677,7 +677,7 @@ if ( ! function_exists( 'sywat_render_import_schedule_modal' ) ) {
                         </div>
                     </div>
                     <div class="sywat-modal-footer">
-                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" onclick="closeImportScheduleModal()">Cancel</button>
+                        <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" data-sywat-action="tourn-close-import-schedule">Cancel</button>
                         <button type="submit" class="sywat-btn sywat-btn-primary sywat-btn-icon-import">Preview & Validate Schedule</button>
                     </div>
                 </form>
@@ -805,7 +805,7 @@ if ( ! function_exists( 'sywat_render_delegated_modal_container' ) ) {
                         </h3>
                         <div class="sywat-subtitle"><?php echo esc_html( $selected_tournament ); ?></div>
                     </div>
-                    <button type="button" class="sywat-modal-close" onclick="closeSywatModal()" aria-label="Close Modal">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="tourn-close-delegated-modal" aria-label="Close Modal">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <?php if ( $open_modal ) : ?>
@@ -844,7 +844,7 @@ if ( ! function_exists( 'sywat_render_tfaa_sync_progress_modal' ) ) {
                         <h3>🔄 TFAA Scorecards Batch Sync</h3>
                         <div class="sywat-subtitle">Real-time progress and event scorecard sync activity log.</div>
                     </div>
-                    <button type="button" class="sywat-modal-close" onclick="sywatCloseTfaaSyncModal()" aria-label="Close TFAA Sync Progress Modal">&times;</button>
+                    <button type="button" class="sywat-modal-close" data-sywat-action="tourn-close-tfaa-sync" aria-label="Close TFAA Sync Progress Modal">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
                     <div class="sywat-progress-bar-track">
@@ -858,7 +858,7 @@ if ( ! function_exists( 'sywat_render_tfaa_sync_progress_modal' ) ) {
                     <div id="sywat_tfaa_sync_log_console" class="sywat-log-console"></div>
                 </div>
                 <div class="sywat-modal-footer">
-                    <button type="button" class="sywat-btn sywat-btn-secondary" id="sywat_tfaa_sync_close_btn" onclick="sywatCloseTfaaSyncModal()">Close</button>
+                    <button type="button" class="sywat-btn sywat-btn-secondary" id="sywat_tfaa_sync_close_btn" data-sywat-action="tourn-close-tfaa-sync">Close</button>
                 </div>
             </div>
         </div>
