@@ -3,7 +3,7 @@
  * Path: assets/js/sywat-checkin-rules.js
  * Description: Isolates Check-In Desk age-division and shooting-style configuration lookups, individual entry fee calculations, live unpaid balance display synchronization (#edit_balance_due and #checkin_unpaid_amount_disp), First-Time / Lapsed Shooter promo eligibility evaluation, and NFAA/TFAA division vs. shooting-style restriction/force rule enforcement under window.SYWAT.checkinRules.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, zero bare window.* function exports, zero inline onclick/onchange attributes, zero document-level keydown listeners.
- * Version: 7.7.0
+ * Version: 7.8.8
  */
 
 (function() {
@@ -16,8 +16,15 @@
      *
      * @return {Array<Object>} List of division configuration objects.
      */
+    function getCheckinConfig() {
+        return (window.SYWAT && window.SYWAT.checkinConfig && typeof window.SYWAT.checkinConfig === 'object')
+            ? window.SYWAT.checkinConfig
+            : {};
+    }
+
     function getDivisions() {
-        return Array.isArray(window.sywatDeskDivisions) ? window.sywatDeskDivisions : [];
+        const cfg = getCheckinConfig();
+        return Array.isArray(cfg.divisions) ? cfg.divisions : [];
     }
 
     /**
@@ -26,8 +33,9 @@
      * @return {Object} Pricing bundle object.
      */
     function getPricing() {
-        return (window.sywatDeskPricing && typeof window.sywatDeskPricing === 'object')
-            ? window.sywatDeskPricing
+        const cfg = getCheckinConfig();
+        return (cfg.pricing && typeof cfg.pricing === 'object')
+            ? cfg.pricing
             : {};
     }
 
