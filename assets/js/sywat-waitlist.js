@@ -4,7 +4,7 @@
  * Description: Namespaced vanilla JS module managing #sywat_waitlist_modal lifecycle, line filter navigation, live search filtering, family/member checkbox synchronization, top-bar Move Selected validation, single-prompt confirmations, and double-submit protection.
  * Compliance: Zero jQuery, zero inline style.* mutations, delegated event listeners, guarded DOM initialization.
  * Author: SYWAT Archery
- * Version: 2.0.1
+ * Version: 2.0.2
  */
 
 (function() {
@@ -180,8 +180,10 @@
             return;
         }
 
-        // Prevent duplicate submissions while POST request is in flight
-        if (form.dataset.sywatSubmitting === '1') {
+        // Prevent duplicate submissions while a previous POST request is already in flight,
+        // without blocking when an earlier document submit listener (e.g., sywat-pricing.js /
+        // sywat-roster.js) just confirmed and marked sywatSubmitting on this same SubmitEvent.
+        if (form.dataset.sywatSubmitting === '1' && !event._sywatConfirmHandled) {
             event.preventDefault();
             return;
         }
@@ -225,14 +227,14 @@
                 confirmMsg = 'WARNING: Selected archers need ' + req20 + ' 20yd / ' + reqCub + ' Cub spot(s), which exceeds open capacity on ' + destLabel + '. Proceed anyway?';
             }
 
+            event._sywatConfirmHandled = true;
             if (!window.confirm(confirmMsg)) {
                 event.preventDefault();
                 return;
             }
         } else if (form.hasAttribute('data-sywat-confirm')) {
-            // Avoid double confirmation prompt if sywat-roster.js is also loaded on the page
-            const rosterHandlesConfirm = Boolean(window.SYWAT && window.SYWAT.roster);
-            if (!rosterHandlesConfirm && !event._sywatConfirmHandled) {
+            // Order-independent single-prompt confirmation across all loaded SYWAT scripts
+            if (!event._sywatConfirmHandled) {
                 event._sywatConfirmHandled = true;
                 const confirmText = form.getAttribute('data-sywat-confirm');
                 if (confirmText && !window.confirm(confirmText)) {
