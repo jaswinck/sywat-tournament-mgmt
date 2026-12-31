@@ -2,10 +2,10 @@
 /**
  * Sub-Module: Results & Standings Loader Shell
  * Path: includes/results/class-sywat-results.php
- * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs, conditionally enqueueing assets/js/sywat-results.js, and loading separated helper, data, action, and view sub-modules.
- * Compliance: Output-buffered shortcode handler, conditional footer JS enqueue (sywat-results, zero jQuery), zero HTML emitted at include time, zero inline styles, omitted closing PHP tag.
+ * Description: Main loader binding public shortcode [sywat_results] with Tournament Results as the primary/default tab and Season Standings as the secondary tab, carrying selected season state across tabs, conditionally enqueueing assets/js/sywat-results.js via SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION, localizing window.SYWAT.resultsConfig for zero-reload AJAX Quick Edit saves, and loading separated helper, data, action, and view sub-modules.
+ * Compliance: Pure controller shell — zero HTML emitted at include time, strict SYWAT_PLUGIN_URL and filemtime()/SYWAT_PLUGIN_VERSION asset registration, conditional front-end loading via sywat_should_load_module_assets(), zero bare window.* globals, zero jQuery dependency, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 3.10.0
+ * Version: 3.11.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -13,11 +13,82 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Include Sub-Module Files (Helpers -> Data -> Actions -> Views)
-require_once plugin_dir_path( __FILE__ ) . 'results-helpers.php';
-require_once plugin_dir_path( __FILE__ ) . 'results-data.php';
-require_once plugin_dir_path( __FILE__ ) . 'results-actions.php';
-require_once plugin_dir_path( __FILE__ ) . 'results-standings.php';
-require_once plugin_dir_path( __FILE__ ) . 'results-tournaments.php';
+require_once __DIR__ . '/results-helpers.php';
+require_once __DIR__ . '/results-data.php';
+require_once __DIR__ . '/results-actions.php';
+require_once __DIR__ . '/results-standings.php';
+require_once __DIR__ . '/results-tournaments.php';
+
+/**
+ * Enqueue the Results & Standings client controller strictly via SYWAT_PLUGIN_URL
+ * with filemtime()/SYWAT_PLUGIN_VERSION cache-busting, and inject namespaced
+ * window.SYWAT.resultsConfig for authorized Quick Edit staff.
+ *
+ * @return void
+ */
+if ( ! function_exists( 'sywat_enqueue_results_assets' ) ) {
+    function sywat_enqueue_results_assets() {
+        if ( wp_script_is( 'sywat-results', 'enqueued' ) ) {
+            return;
+        }
+
+        if ( ! defined( 'SYWAT_PLUGIN_URL' ) || ! defined( 'SYWAT_PLUGIN_DIR' ) || ! defined( 'SYWAT_PLUGIN_VERSION' ) ) {
+            return;
+        }
+
+        $js_rel  = 'assets/js/sywat-results.js';
+        $js_path = SYWAT_PLUGIN_DIR . $js_rel;
+        $js_url  = SYWAT_PLUGIN_URL . $js_rel;
+        $js_ver  = file_exists( $js_path ) ? (string) filemtime( $js_path ) : SYWAT_PLUGIN_VERSION;
+
+        $deps = array();
+        if ( function_exists( 'sywat_enqueue_shooting_styles_scripts' ) ) {
+            sywat_enqueue_shooting_styles_scripts();
+            if ( wp_script_is( 'sywat-shooting-styles-js', 'registered' ) || wp_script_is( 'sywat-shooting-styles-js', 'enqueued' ) ) {
+                $deps[] = 'sywat-shooting-styles-js';
+            }
+        }
+
+        wp_enqueue_script(
+            'sywat-results',
+            $js_url,
+            $deps,
+            $js_ver,
+            true
+        );
+
+        $can_quick_edit = is_user_logged_in()
+            && function_exists( 'sywat_can_quick_edit_results' )
+            && sywat_can_quick_edit_results();
+
+        if ( $can_quick_edit ) {
+            $cfg = array(
+                'ajaxUrl' => admin_url( 'admin-ajax.php' ),
+                'nonce'   => wp_create_nonce( 'sywat_results_edit_action' ),
+            );
+            wp_add_inline_script(
+                'sywat-results',
+                'window.SYWAT = window.SYWAT || {}; window.SYWAT.resultsConfig = ' . wp_json_encode( $cfg ) . ';',
+                'before'
+            );
+        }
+    }
+}
+
+/**
+ * Conditionally enqueue Results & Standings assets on SYWAT front-end shortcode pages.
+ *
+ * @return void
+ */
+if ( ! function_exists( 'sywat_maybe_enqueue_results_assets' ) ) {
+    function sywat_maybe_enqueue_results_assets() {
+        if ( ! function_exists( 'sywat_should_load_module_assets' ) || ! sywat_should_load_module_assets() ) {
+            return;
+        }
+        sywat_enqueue_results_assets();
+    }
+}
+add_action( 'wp_enqueue_scripts', 'sywat_maybe_enqueue_results_assets' );
 
 // Shortcode Registration
 if ( shortcode_exists( 'sywat_results' ) ) {
@@ -33,13 +104,7 @@ add_shortcode( 'sywat_results', 'render_sywat_public_results_portal' );
  * @return string Buffered HTML output.
  */
 function render_sywat_public_results_portal() {
-    wp_enqueue_script(
-        'sywat-results',
-        SYWAT_PLUGIN_URL . 'assets/js/sywat-results.js',
-        array(),
-        defined( 'SYWAT_PLUGIN_VERSION' ) ? SYWAT_PLUGIN_VERSION : '3.10.0',
-        true
-    );
+    sywat_enqueue_results_assets();
 
     ob_start();
 
