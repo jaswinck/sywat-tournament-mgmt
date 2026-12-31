@@ -5,7 +5,7 @@
  * Description: Pure runtime data-access layer for the Financial Accounting & Invoice Engine. Resolves the embedded Base64 Zelle QR code asset (from plugin assets, WordPress media attachment, or configured URL), fetches tournament invoice metadata (dates, tournament list, shop contact info), and fetches closed-line flags for printable roster views.
  * Compliance: Pure data layer — zero HTML output, zero financial calculation helpers, zero dbDelta() install routines, zero inline styles, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -75,7 +75,8 @@ if ( ! function_exists( 'sywat_accounting_get_invoice_context' ) ) {
      *     shop_info: array,
      *     shop_name: string,
      *     shop_cont: string,
-     *     shop_email: string
+     *     shop_email: string,
+     *     shop_phone: string
      * }
      */
     function sywat_accounting_get_invoice_context( $selected_tournament ) {
@@ -107,7 +108,12 @@ if ( ! function_exists( 'sywat_accounting_get_invoice_context' ) ) {
         $shop_cont  = ! empty( $shop_info['contact'] )
             ? (string) $shop_info['contact']
             : ( ! empty( $shop_info['contact_name'] ) ? (string) $shop_info['contact_name'] : '—' );
-        $shop_email = ! empty( $shop_info['email'] ) ? (string) $shop_info['email'] : '—';
+        $shop_email = ! empty( $shop_info['email'] )
+            ? (string) $shop_info['email']
+            : ( ! empty( $shop_info['contact_email'] ) ? (string) $shop_info['contact_email'] : '—' );
+        $shop_phone = ! empty( $shop_info['phone'] )
+            ? (string) $shop_info['phone']
+            : ( ! empty( $shop_info['contact_phone'] ) ? (string) $shop_info['contact_phone'] : '—' );
 
         return array(
             'tourn_dates_str' => $tourn_dates_str,
@@ -116,6 +122,7 @@ if ( ! function_exists( 'sywat_accounting_get_invoice_context' ) ) {
             'shop_name'       => $shop_name,
             'shop_cont'       => $shop_cont,
             'shop_email'      => $shop_email,
+            'shop_phone'      => $shop_phone,
         );
     }
 }
