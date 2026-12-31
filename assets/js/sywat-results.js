@@ -1,16 +1,30 @@
 /**
  * SYWAT Archery - Public Results & Season Standings Controller
  * Path: assets/js/sywat-results.js
- * Description: External vanilla JS controller for the [sywat_results] portal. Handles live Tournament Directory filtering, Single-Tournament Leaderboard filtering, Season Standings filtering, Season selector form submission, and Staff Quick Edit modal open/close/submit-lock lifecycle via delegated data-sywat-action attributes.
- * Compliance: Pure vanilla JS (zero jQuery), namespaced under window.SYWAT.results (zero bare window.* globals), delegated data-sywat-action listeners, zero document-level keydown listeners (handled by sywat-modal-manager.js), zero element.style.* mutations (strictly .sywat-hidden and .active class toggling).
+ * Description: External vanilla JS controller for the [sywat_results] portal. Handles live Tournament Directory filtering, Single-Tournament Leaderboard filtering, Season Standings filtering, Season selector form submission, and zero-reload AJAX Staff Quick Edit modal open/close/save/re-rank lifecycle via delegated data-sywat-action attributes.
+ * Compliance: Pure vanilla JS (zero jQuery), namespaced under window.SYWAT.results reading window.SYWAT.resultsConfig (zero bare window.* globals), zero hardcoded admin-ajax.php paths, delegated data-sywat-action listeners, zero document-level keydown listeners (handled by sywat-modal-manager.js), zero element.style.* mutations (strictly .sywat-hidden and .active class toggling).
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 (function (window, document) {
     'use strict';
 
     window.SYWAT = window.SYWAT || {};
+
+    var inFlightQuickEdit = false;
+
+    /**
+     * Resolve localized AJAX endpoint URL from window.SYWAT.resultsConfig.
+     *
+     * @return {string}
+     */
+    function getResultsAjaxEndpoint() {
+        if (window.SYWAT && window.SYWAT.resultsConfig && window.SYWAT.resultsConfig.ajaxUrl) {
+            return String(window.SYWAT.resultsConfig.ajaxUrl);
+        }
+        return '';
+    }
 
     /**
      * Filter the public Tournament Directory rows by host shop and search text.
@@ -82,19 +96,86 @@
     }
 
     /**
+     * Clear any inline error notice inside #sywat_results_edit_modal.
+     */
+    function clearModalError() {
+        var modal = document.getElementById('sywat_results_edit_modal');
+        if (!modal) {
+            return;
+        }
+        var alertEl = modal.querySelector('#sywat_results_modal_error');
+        if (alertEl) {
+            alertEl.textContent = '';
+            alertEl.classList.add('sywat-hidden');
+        }
+    }
+
+    /**
+     * Display an inline error banner inside #sywat_results_edit_modal.
+     *
+     * @param {string} message
+     */
+    function showModalError(message) {
+        var modal = document.getElementById('sywat_results_edit_modal');
+        if (!modal) {
+            return;
+        }
+        var body = modal.querySelector('.sywat-modal-body');
+        if (!body) {
+            return;
+        }
+        var alertEl = modal.querySelector('#sywat_results_modal_error');
+        if (!alertEl) {
+            alertEl = document.createElement('div');
+            alertEl.id = 'sywat_results_modal_error';
+            alertEl.className = 'sywat-alert sywat-alert-danger';
+            alertEl.setAttribute('role', 'alert');
+            body.insertBefore(alertEl, body.firstChild);
+        }
+        alertEl.textContent = String(message || 'Unable to save Quick Edit changes.');
+        alertEl.classList.remove('sywat-hidden');
+    }
+
+    /**
+     * Render or update a top-of-card status notice banner on [sywat_results].
+     *
+     * @param {string} message
+     * @param {string} type    'success' | 'danger'
+     */
+    function showResultsNotice(message, type) {
+        var card = document.querySelector('.sywat-public-card');
+        if (!card) {
+            return;
+        }
+        var noticeEl = document.getElementById('sywat-notice');
+        if (!noticeEl) {
+            noticeEl = document.createElement('div');
+            noticeEl.id = 'sywat-notice';
+            card.insertBefore(noticeEl, card.firstChild);
+        }
+        noticeEl.className = 'sywat-alert ' + (type === 'danger' ? 'sywat-alert-danger' : 'sywat-alert-success');
+        noticeEl.setAttribute('role', 'status');
+        noticeEl.textContent = String(message || '');
+    }
+
+    /**
      * Populate and open the Staff Quick Edit modal for a single archer record.
      *
      * @param {Object} payload
      */
     function openEditModal(payload) {
-        var data = payload || {};
+        var data       = payload || {};
         var regIdInput = document.getElementById('edit_modal_reg_id');
         var nameInput  = document.getElementById('edit_modal_name');
         var verInput   = document.getElementById('edit_modal_expected_version');
+        var divSelect  = document.getElementById('edit_modal_division');
         var genSelect  = document.getElementById('edit_modal_gender');
+        var stySelect  = document.getElementById('edit_modal_style');
         var scoreInput = document.getElementById('edit_modal_score');
         var xInput     = document.getElementById('edit_modal_x_count');
         var ioInput    = document.getElementById('edit_modal_io_count');
+
+        clearModalError();
 
         if (regIdInput) {
             regIdInput.value = data.regId || '';
@@ -106,14 +187,18 @@
             verInput.value = parseInt(data.rowVersion, 10) || 0;
         }
 
-        setSelectValueWithFallback(document.getElementById('edit_modal_division'), data.division || '');
+        setSelectValueWithFallback(divSelect, data.division || '');
 
         if (genSelect) {
             var genderStr = String(data.gender || '').toLowerCase();
             genSelect.value = (genderStr.indexOf('female') !== -1) ? 'Female' : 'Male';
         }
 
-        setSelectValueWithFallback(document.getElementById('edit_modal_style'), data.style || '');
+        setSelectValueWithFallback(stySelect, data.style || '');
+
+        if (divSelect && stySelect && window.SYWAT && window.SYWAT.shootingStyles && typeof window.SYWAT.shootingStyles.applyStyleRules === 'function') {
+            window.SYWAT.shootingStyles.applyStyleRules(stySelect, divSelect, { trigger: 'division' });
+        }
 
         if (scoreInput) {
             scoreInput.value = data.score != null ? data.score : 0;
@@ -139,17 +224,250 @@
     }
 
     /**
-     * Close the Staff Quick Edit modal and clear any temporary fallback options.
+     * Close the Staff Quick Edit modal and clear any temporary fallback options or error banners.
      */
     function closeEditModal() {
         var modal = document.getElementById('sywat_results_edit_modal');
         if (!modal) {
             return;
         }
+        clearModalError();
         modal.classList.remove('active');
         modal.querySelectorAll('option[data-temp-opt="1"]').forEach(function (opt) {
             opt.remove();
         });
+    }
+
+    /**
+     * Re-sort rows inside a single style block's <tbody> by (score DESC, x_count DESC, io_count DESC, display_name ASC)
+     * and recalculate tie-aware place numbers (1, 2, 2, 4...) in place.
+     *
+     * @param {HTMLTableSectionElement|null} tbody
+     */
+    function resortAndRankStyleTbody(tbody) {
+        if (!tbody) {
+            return;
+        }
+        var rows = Array.prototype.slice.call(tbody.querySelectorAll('tr.sywat-tourn-row'));
+        if (rows.length === 0) {
+            return;
+        }
+
+        function readRowMetric(row, attr, fallbackSelector) {
+            var btn = row.querySelector('[data-sywat-action="results-open-edit-modal"]');
+            if (btn && btn.hasAttribute(attr)) {
+                return parseInt(btn.getAttribute(attr), 10) || 0;
+            }
+            if (fallbackSelector) {
+                var cell = row.querySelector(fallbackSelector);
+                if (cell) {
+                    var m = (cell.textContent || '').match(/\d+/);
+                    return m ? (parseInt(m[0], 10) || 0) : 0;
+                }
+            }
+            return 0;
+        }
+
+        function readRowDisplayName(row) {
+            var nameStrong = row.querySelector('.sywat-archer-cell-content strong');
+            return nameStrong ? String(nameStrong.textContent || '').trim() : '';
+        }
+
+        rows.sort(function (a, b) {
+            var sA = readRowMetric(a, 'data-score', '.sywat-score-cell');
+            var sB = readRowMetric(b, 'data-score', '.sywat-score-cell');
+            if (sA !== sB) {
+                return sB - sA;
+            }
+            var xA = readRowMetric(a, 'data-x-count', null);
+            var xB = readRowMetric(b, 'data-x-count', null);
+            if (xA !== xB) {
+                return xB - xA;
+            }
+            var ioA = readRowMetric(a, 'data-io-count', null);
+            var ioB = readRowMetric(b, 'data-io-count', null);
+            if (ioA !== ioB) {
+                return ioB - ioA;
+            }
+            return readRowDisplayName(a).localeCompare(readRowDisplayName(b), undefined, { sensitivity: 'base' });
+        });
+
+        var currentRank = 1;
+        var prevScore   = null;
+        var prevX       = null;
+
+        rows.forEach(function (row, idx) {
+            tbody.appendChild(row);
+            var sVal = readRowMetric(row, 'data-score', '.sywat-score-cell');
+            var xVal = readRowMetric(row, 'data-x-count', null);
+
+            if (prevScore === null || sVal !== prevScore || xVal !== prevX) {
+                currentRank = idx + 1;
+            }
+            prevScore = sVal;
+            prevX     = xVal;
+
+            var placeStrong = row.querySelector('td:first-child strong');
+            if (placeStrong) {
+                placeStrong.textContent = String(currentRank);
+            }
+        });
+    }
+
+    /**
+     * Apply a successful Quick Edit AJAX payload directly to the leaderboard DOM row.
+     *
+     * @param {Object} data
+     * @return {boolean} True if updated in place without requiring a category-card rebuild.
+     */
+    function applyQuickEditRowUpdate(data) {
+        if (!data || !data.reg_id || data.category_changed) {
+            return false;
+        }
+
+        var editBtns = document.querySelectorAll('[data-sywat-action="results-open-edit-modal"]');
+        var targetBtn = null;
+        for (var i = 0; i < editBtns.length; i++) {
+            if (editBtns[i].getAttribute('data-reg-id') === String(data.reg_id)) {
+                targetBtn = editBtns[i];
+                break;
+            }
+        }
+        if (!targetBtn) {
+            return false;
+        }
+
+        var row = targetBtn.closest('tr.sywat-tourn-row');
+        if (!row) {
+            return false;
+        }
+
+        var scoreVal = parseInt(data.score, 10) || 0;
+        var xVal     = parseInt(data.x_count, 10) || 0;
+        var ioVal    = parseInt(data.io_count, 10) || 0;
+        var verVal   = parseInt(data.row_version, 10) || 0;
+        var dispName = String(data.display_name || data.name || '');
+        var rawName  = String(data.name || dispName);
+
+        targetBtn.setAttribute('data-name', rawName);
+        targetBtn.setAttribute('data-division', String(data.division || ''));
+        targetBtn.setAttribute('data-gender', String(data.gender || ''));
+        targetBtn.setAttribute('data-style', String(data.style || ''));
+        targetBtn.setAttribute('data-score', String(scoreVal));
+        targetBtn.setAttribute('data-x-count', String(xVal));
+        targetBtn.setAttribute('data-io-count', String(ioVal));
+        targetBtn.setAttribute('data-row-version', String(verVal));
+
+        row.setAttribute('data-name', (dispName + ' ' + rawName).toLowerCase().trim());
+
+        var nameStrong = row.querySelector('.sywat-archer-cell-content strong');
+        if (nameStrong) {
+            nameStrong.textContent = dispName;
+        }
+
+        var scoreCell = row.querySelector('.sywat-score-cell strong');
+        if (scoreCell) {
+            scoreCell.textContent = scoreVal + ' / ' + xVal + 'X';
+        }
+
+        // Update optional trailing I/Os cell when present on the table
+        var table = row.closest('table');
+        var ths   = table ? table.querySelectorAll('thead th') : [];
+        if (ths.length > 0 && String(ths[ths.length - 1].textContent || '').trim().toUpperCase() === 'I/OS') {
+            var lastTd = row.lastElementChild;
+            if (lastTd && !lastTd.classList.contains('sywat-score-cell')) {
+                if (scoreVal <= 0 && xVal <= 0 && ioVal <= 0) {
+                    lastTd.innerHTML = '<span class="sywat-score-null">&mdash;</span>';
+                } else {
+                    lastTd.innerHTML = '';
+                    var ioStrong = document.createElement('strong');
+                    ioStrong.textContent = String(ioVal);
+                    lastTd.appendChild(ioStrong);
+                }
+            }
+        }
+
+        resortAndRankStyleTbody(row.parentElement);
+        applyTournFilters();
+        return true;
+    }
+
+    /**
+     * Submit Quick Edit form via zero-reload fetch() against wp_ajax_sywat_results_quick_edit.
+     *
+     * @param {HTMLFormElement} form
+     */
+    function submitQuickEditAjax(form) {
+        var ajaxUrl = getResultsAjaxEndpoint();
+        if (!ajaxUrl || typeof window.fetch !== 'function') {
+            return false;
+        }
+
+        if (inFlightQuickEdit) {
+            return true;
+        }
+
+        clearModalError();
+
+        var submitBtn = form.querySelector('button[type="submit"]');
+        var origLabel = 'Save Changes';
+        if (submitBtn) {
+            origLabel = submitBtn.getAttribute('data-orig-label') || submitBtn.textContent || 'Save Changes';
+            submitBtn.setAttribute('data-orig-label', origLabel);
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Saving...';
+        }
+
+        var formData = new FormData(form);
+        formData.set('action', 'sywat_results_quick_edit');
+        if (!formData.get('sywat_nonce') && window.SYWAT.resultsConfig && window.SYWAT.resultsConfig.nonce) {
+            formData.set('sywat_nonce', String(window.SYWAT.resultsConfig.nonce));
+        }
+
+        inFlightQuickEdit = true;
+
+        window.fetch(ajaxUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: formData
+        })
+            .then(function (response) {
+                return response.json().then(function (json) {
+                    return { ok: response.ok, status: response.status, json: json };
+                });
+            })
+            .then(function (res) {
+                var payload = res.json || {};
+                if (!res.ok || !payload.success) {
+                    var errData = payload.data || {};
+                    var errMsg  = errData.message || 'Unable to save Quick Edit changes. Please try again.';
+                    showModalError(errMsg);
+                    return;
+                }
+
+                var data = payload.data || {};
+                var updatedInPlace = applyQuickEditRowUpdate(data);
+                if (!updatedInPlace) {
+                    // Archer moved to a different Division/Gender/Style card — refresh view once save is persisted
+                    window.location.reload();
+                    return;
+                }
+
+                closeEditModal();
+                showResultsNotice(data.message || 'Archer record updated.', 'success');
+            })
+            .catch(function () {
+                showModalError('Network error while saving changes. Please check your connection and try again.');
+            })
+            .finally(function () {
+                inFlightQuickEdit = false;
+                if (submitBtn) {
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = origLabel;
+                }
+            });
+
+        return true;
     }
 
     /**
@@ -376,9 +694,23 @@
         }
     });
 
-    // Delegated change listener for dropdown filters and season selectors
+    // Delegated change listener for dropdown filters, season selectors, and Quick Edit style/division rules
     document.addEventListener('change', function (e) {
-        var target = e.target && e.target.closest ? e.target.closest('[data-sywat-action]') : null;
+        var rawTarget = e.target;
+        if (rawTarget && (rawTarget.id === 'edit_modal_division' || rawTarget.id === 'edit_modal_style')) {
+            var divSelect = document.getElementById('edit_modal_division');
+            var stySelect = document.getElementById('edit_modal_style');
+            if (divSelect && stySelect && window.SYWAT && window.SYWAT.shootingStyles && typeof window.SYWAT.shootingStyles.applyStyleRules === 'function') {
+                window.SYWAT.shootingStyles.applyStyleRules(
+                    stySelect,
+                    divSelect,
+                    { trigger: rawTarget.id === 'edit_modal_division' ? 'division' : 'style' }
+                );
+            }
+            return;
+        }
+
+        var target = rawTarget && rawTarget.closest ? rawTarget.closest('[data-sywat-action]') : null;
         if (!target) {
             return;
         }
@@ -410,12 +742,18 @@
         }
     });
 
-    // Double-submit lock on Quick Edit form
+    // Zero-reload AJAX Quick Edit submission (with fallback double-submit lock if fetch is unavailable)
     document.addEventListener('submit', function (e) {
         var form = e.target;
         if (!form || !form.closest || !form.closest('#sywat_results_edit_modal')) {
             return;
         }
+
+        if (submitQuickEditAjax(form)) {
+            e.preventDefault();
+            return;
+        }
+
         var submitBtn = form.querySelector('button[type="submit"]');
         if (submitBtn && !submitBtn.disabled) {
             if (!submitBtn.getAttribute('data-orig-label')) {
