@@ -2,10 +2,10 @@
 /**
  * View Template: Admin Shop Directory & Creation / Import Modals
  * Path: includes/shops/views/view-shop-directory.php
- * Description: Pure view template partial rendering the administrative Shop & Club directory table (using O(1) pre-indexed $staff_counts_by_shop from shops-views.php — zero N+1 get_user_meta loops), 2-step CSV/XLSX import modal (#importShopsModal), and Create New Location modal (#addShopModal) with pinned .sywat-modal-footer layouts.
+ * Description: Pure view template partial rendering the administrative Shop & Club directory table (using O(1) pre-indexed $staff_counts_by_shop from shops-views.php — zero N+1 get_user_meta loops), 2-step CSV/XLSX import modal (#sywat_import_shops_modal), and Create New Location modal (#sywat_add_shop_modal) with pinned .sywat-modal-footer layouts.
  * Compliance: Pure view template — zero $wpdb, zero get_option()/update_option(), zero get_users()/get_user_meta()/get_userdata(), zero get_transient(), zero inline style attributes, zero embedded scripts, native modal close/cancel buttons, Modal Contract compliant (.sywat-modal-content > form / .sywat-modal-footer).
  * Author: SYWAT Archery / TFAA
- * Version: 6.11.0
+ * Version: 6.12.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -202,7 +202,7 @@ uasort( $filtered_shops, function( $a, $b ) {
 </div>
 
 <!-- IMPORT SHOPS MODAL -->
-<div id="importShopsModal" class="sywat-modal-backdrop <?php echo $has_preview ? 'active' : ''; ?>">
+<div id="sywat_import_shops_modal" class="sywat-modal-backdrop <?php echo $has_preview ? 'active' : ''; ?>">
     <div class="sywat-modal-content <?php echo $has_preview ? 'sywat-modal-lg' : 'sywat-modal-md'; ?>">
         <div class="sywat-modal-header no-print">
             <h3>📥 <?php echo $has_preview ? 'Review Import Preview' : 'Import Locations &amp; Contacts'; ?></h3>
@@ -210,7 +210,9 @@ uasort( $filtered_shops, function( $a, $b ) {
         </div>
         <?php if ( $has_preview ) : ?>
             <!-- STAGE 2: DRY-RUN PREVIEW TABLE & CONFIRMATION -->
-            <div class="sywat-modal-body">
+            <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
+                <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
+                <div class="sywat-modal-body">
                 <div class="sywat-alert sywat-alert-info">
                     <strong>File:</strong> <code><?php echo esc_html( $import_preview['file_name'] ); ?></code>
                     <span>(Mode: <?php echo esc_html( $import_preview['mode'] === 'skip_existing' ? 'Add New Only' : 'Safe Merge & Update' ); ?>)</span>
@@ -271,20 +273,13 @@ uasort( $filtered_shops, function( $a, $b ) {
                         </tbody>
                     </table>
                 </div>
-            </div>
+                </div>
 
-            <div class="sywat-modal-footer">
-                <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
-                    <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                    <input type="hidden" name="sywat_shop_action" value="cancel_import_shops">
-                    <button type="submit" class="sywat-btn sywat-btn-secondary">Cancel &amp; Start Over</button>
-                </form>
-                <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>">
-                    <?php wp_nonce_field( 'sywat_desk_action', 'sywat_nonce' ); ?>
-                    <input type="hidden" name="sywat_shop_action" value="confirm_import_shops">
-                    <button type="submit" class="sywat-btn sywat-btn-primary">Confirm &amp; Import <?php echo intval( count( $import_preview['items'] ) ); ?> Locations</button>
-                </form>
-            </div>
+                <div class="sywat-modal-footer sywat-modal-form-actions">
+                    <button type="submit" name="sywat_shop_action" value="cancel_import_shops" class="sywat-btn sywat-btn-secondary">Cancel &amp; Start Over</button>
+                    <button type="submit" name="sywat_shop_action" value="confirm_import_shops" class="sywat-btn sywat-btn-primary">Confirm &amp; Import <?php echo intval( count( $import_preview['items'] ) ); ?> Locations</button>
+                </div>
+            </form>
         <?php else : ?>
             <!-- STAGE 1: FILE UPLOAD FORM -->
             <form method="post" action="<?php echo esc_url( add_query_arg( 'type', $type_filter, $page_url ) ); ?>" enctype="multipart/form-data">
@@ -315,7 +310,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                     </div>
                 </div>
 
-                <div class="sywat-modal-footer">
+                <div class="sywat-modal-footer sywat-modal-form-actions">
                     <button type="button" class="sywat-btn sywat-btn-secondary" id="sywat_cancel_import_shops_btn">Cancel</button>
                     <button type="submit" class="sywat-btn sywat-btn-primary">Upload &amp; Generate Preview</button>
                 </div>
@@ -325,7 +320,7 @@ uasort( $filtered_shops, function( $a, $b ) {
 </div>
 
 <!-- CREATE SHOP MODAL -->
-<div id="addShopModal" class="sywat-modal-backdrop">
+<div id="sywat_add_shop_modal" class="sywat-modal-backdrop">
     <div class="sywat-modal-content sywat-modal-md">
         <div class="sywat-modal-header no-print">
             <h3>Create New Location</h3>
@@ -427,7 +422,7 @@ uasort( $filtered_shops, function( $a, $b ) {
                 </div>
             </div>
 
-            <div class="sywat-modal-footer">
+            <div class="sywat-modal-footer sywat-modal-form-actions">
                 <button type="button" class="sywat-btn sywat-btn-secondary sywat-btn-icon-clear" id="sywat_cancel_add_shop_btn">Cancel</button>
                 <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-add">Create Profile</button>
             </div>
