@@ -4,7 +4,7 @@
  * Description: Manages Edit Location tabs, facility visibility toggles, repeatable contacts, standardized 30-minute AM/PM shooting line dropdown repeaters & duplicate checks, directory search/district filters, and single-prompt confirmations.
  * Compliance: Vanilla JS only (zero jQuery), zero element.style.* mutations, delegated event listeners, class-based visibility (.sywat-hidden / .active).
  * Author: SYWAT Archery / TFAA
- * Version: 6.11.0
+ * Version: 6.12.0
  */
 
 (function() {
@@ -159,22 +159,28 @@
     }
 
     function openAddShopModal() {
-        const modal = document.getElementById('addShopModal');
+        const modal = document.getElementById('sywat_add_shop_modal');
         if (modal) modal.classList.add('active');
     }
 
     function closeAddShopModal() {
-        const modal = document.getElementById('addShopModal');
-        if (modal) modal.classList.remove('active');
+        const modal = document.getElementById('sywat_add_shop_modal');
+        if (modal) {
+            modal.classList.remove('active');
+            const form = modal.querySelector('form');
+            if (form && typeof form.reset === 'function') {
+                form.reset();
+            }
+        }
     }
 
     function openImportShopsModal() {
-        const modal = document.getElementById('importShopsModal');
+        const modal = document.getElementById('sywat_import_shops_modal');
         if (modal) modal.classList.add('active');
     }
 
     function closeImportShopsModal() {
-        const modal = document.getElementById('importShopsModal');
+        const modal = document.getElementById('sywat_import_shops_modal');
         if (modal) modal.classList.remove('active');
     }
 
@@ -636,19 +642,4 @@
         resetFilters: resetShopFilters
     };
 
-    window.switchEditShopTab = switchEditShopTab;
-    window.updateFacilityTabVisibility = updateFacilityTabVisibility;
-    window.openAddShopModal = openAddShopModal;
-    window.closeAddShopModal = closeAddShopModal;
-    window.openImportShopsModal = openImportShopsModal;
-    window.closeImportShopsModal = closeImportShopsModal;
-    window.addShopContactRow = addShopContactRow;
-    window.removeShopContactRow = removeShopContactRow;
-    window.checkShopLineDuplicate = checkShopLineDuplicate;
-    window.addShopIndoorLineRow = addShopIndoorLineRow;
-    window.removeShopIndoorLineRow = removeShopIndoorLineRow;
-    window.addShopOutdoorLineRow = addShopOutdoorLineRow;
-    window.removeShopOutdoorLineRow = removeShopOutdoorLineRow;
-    window.confirmBackToList = confirmBackToList;
-    window.sywatFilterShops = sywatFilterShops;
 })();
