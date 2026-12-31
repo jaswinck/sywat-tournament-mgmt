@@ -1,11 +1,11 @@
 <?php
 /**
- * POC Sub-Module: TFAA Gender & Pro Status Reconciliation Modal View
+ * Sub-Module: TFAA Member Info Match Modal View
  * Path: includes/members/reconcile/modal-tfaa-reconcile.php
  * Description: Renders the on-demand, paginated TFAA Gender & Pro Status reconciliation modal (#sywat_tfaa_reconcile_modal) when triggered via ?reconcile_tfaa=1. Uses a single shared <datalist> (O(M) memory) and 50-row server-side pagination to prevent memory exhaustion at enterprise scale. Gated by the dedicated sywat_can_import_reset_members() Roles Manager capability.
- * Compliance: Zero inline styles, zero inline JS handlers, zero embedded scripts, zero emojis, omitted closing PHP tag. Follows .sywat-modal-backdrop > .sywat-modal-content > .sywat-modal-header / .sywat-modal-body contract. Self-contained for removal post-POC.
+ * Compliance: Pure View layer — zero inline styles, zero inline JS handlers, zero embedded scripts, zero emojis, volunteer-first copy, omitted closing PHP tag. Follows .sywat-modal-backdrop > .sywat-modal-content > .sywat-modal-header / .sywat-modal-body contract.
  * Author: SYWAT Archery
- * Version: 1.1.1
+ * Version: 1.2.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -74,11 +74,11 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
         );
         ?>
 
-        <!-- POC MODAL: TFAA GENDER & PRO STATUS RECONCILIATION -->
+        <!-- MODAL: MATCH TFAA MEMBER INFO -->
         <div class="sywat-modal-backdrop active" id="sywat_tfaa_reconcile_modal">
             <div class="sywat-modal-content sywat-modal-lg">
                 <div class="sywat-modal-header no-print">
-                    <h3>Reconcile TFAA Genders &amp; Pro Status</h3>
+                    <h3>Match TFAA Member Info</h3>
                     <button type="button" class="sywat-modal-close" data-sywat-action="close-reconcile-modal" aria-label="Close modal">&times;</button>
                 </div>
                 <div class="sywat-modal-body">
@@ -91,7 +91,7 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
                         </div>
                     <?php else: ?>
                         <div class="sywat-alert sywat-alert-info">
-                            <strong>POC Data Reconciliation:</strong> Compares synced TFAA score/roster cache against your Member Directory to backfill missing <strong>Gender</strong> and <strong>Pro Archer</strong> attributes without altering already-populated gender values.
+                            <strong>TFAA Member Info Match:</strong> Compares synced TFAA records against your Member Directory to fill in missing <strong>Gender</strong> and <strong>Pro Archer</strong> details without overwriting existing gender values.
                         </div>
 
                         <!-- SUMMARY METRIC CARDS -->
@@ -125,7 +125,7 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
                                 <?php endif; ?>
                                 <input type="hidden" name="reconcile_tfaa" value="1">
                                 <div class="sywat-search-input-group">
-                                    <input type="text" name="rec_search" value="<?php echo esc_attr( $search_term ); ?>" placeholder="Filter reconciliation list by name..." autocomplete="off">
+                                    <input type="text" name="rec_search" value="<?php echo esc_attr( $search_term ); ?>" placeholder="Search members by name..." autocomplete="off">
                                     <button type="submit" class="sywat-btn sywat-btn-secondary">Filter</button>
                                     <?php if ( $search_term !== '' ): ?>
                                         <a href="<?php echo esc_url( add_query_arg( array( 'reconcile_tfaa' => '1' ), $base_dir_url ) ); ?>" class="sywat-btn sywat-btn-secondary">Reset</a>
@@ -145,7 +145,7 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
 
                         <?php if ( empty( $matched_updates ) && empty( $unmatched_names ) ): ?>
                             <p class="sywat-empty-state-notice sywat-mt-4">
-                                <?php echo $search_term !== '' ? 'No reconciliation records matched your search filter.' : 'All synced TFAA shooters are already matched and up to date in your Member Directory.'; ?>
+                                <?php echo $search_term !== '' ? 'No matching members found for that search.' : 'All synced TFAA shooters are already matched and up to date in your Member Directory.'; ?>
                             </p>
                             <div class="sywat-modal-actions sywat-mt-4">
                                 <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="close-reconcile-modal">Close</button>
@@ -337,7 +337,7 @@ if ( ! function_exists( 'sywat_render_tfaa_reconcile_modal' ) ) {
 
                                 <div class="sywat-modal-actions sywat-mt-4">
                                     <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="close-reconcile-modal">Cancel</button>
-                                    <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Apply Page Reconciliation Updates</button>
+                                    <button type="submit" class="sywat-btn sywat-btn-success sywat-btn-icon-save">Save Selected Updates</button>
                                 </div>
                             </form>
                         <?php endif; ?>
