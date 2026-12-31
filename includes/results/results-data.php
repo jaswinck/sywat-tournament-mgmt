@@ -5,7 +5,7 @@
  * Description: Pure database retrieval and batch aggregation layer for 18-month rolling-window historical shooter lookups (filtered strictly by actual tournament competition dates in sywat_tournaments_list via set-based indexed InnoDB queries rather than WordPress import timestamps, excluding Guest, No-Show, and retired shooting styles, and applying a per-archer >= 2 established-style qualification threshold with automatic fallback for newer archers), single-tournament score queries via the indexed InnoDB store with legacy wp_options fallback (excluding Cancelled, Waitlist, No-Show, and un-checked-in zero-score pre-registrations so only participating/scored archers appear on tournament leaderboards, while supporting 1-day, 2-day, and 3-day round breakdowns, Inside-Out "I/Os" tie-breaker counts, and legacy TFAA class-code stripping), and multi-tournament Season Standings (indexed InnoDB tournament score reads with legacy batch fallback, incomplete "[INC]" round and Guest-entry exclusion, single-pass O(1) canonical identity resolution via sywat_normalize_archer_match_keys() and sywat_get_given_name_alias_map(), sequential Score 1 -> Score 2 -> Score 3 -> State X-count tie-breaking, and surname tie-breaker sorting).
  * Compliance: Pure data layer — zero HTML echo, zero presentation formatting, zero duplicated alias maps, set-based indexed InnoDB store reads, single-pass O(1) computational hoisting, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.5.2
+ * Version: 1.6.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -888,5 +888,77 @@ if ( ! function_exists( 'sywat_aggregate_season_standings' ) ) {
             'best_n' => $best_n,
             'groups' => $groups,
         );
+    }
+}
+/**
+ * Retrieve the normalized master tournaments list for Results & Standings views
+ * without invoking get_option() inside view templates.
+ *
+ * @return array<string, mixed> Master tournaments dictionary keyed by tournament title.
+ */
+if ( ! function_exists( 'sywat_results_get_tournaments_list' ) ) {
+    function sywat_results_get_tournaments_list() {
+        $all_tournaments = get_option( 'sywat_tournaments_list', array() );
+        return is_array( $all_tournaments ) ? $all_tournaments : array();
+    }
+}
+
+/**
+ * Bulk-fetch fallback tournament date strings (sywat_dates_{slug}) for an array of
+ * tournament titles in a single set-based SQL query (O(1) query count, eliminating
+ * N+1 get_option() calls inside directory rendering loops).
+ *
+ * @param array<int, string> $tournament_names List of tournament names requiring fallback date lookup.
+ * @return array<string, string>               Associative map of tournament_name => date string ('—' when unset).
+ */
+if ( ! function_exists( 'sywat_results_get_dates_map' ) ) {
+    function sywat_results_get_dates_map( $tournament_names ) {
+        global $wpdb;
+
+        $dates_map = array();
+        if ( ! is_array( $tournament_names ) || empty( $tournament_names ) ) {
+            return $dates_map;
+        }
+
+        $opt_to_names = array();
+        foreach ( $tournament_names as $raw_name ) {
+            $t_name = (string) $raw_name;
+            if ( $t_name === '' ) {
+                continue;
+            }
+            $dates_map[ $t_name ] = '—';
+            $slug                 = sanitize_title( $t_name );
+            if ( $slug !== '' ) {
+                $opt_key                    = 'sywat_dates_' . $slug;
+                $opt_to_names[ $opt_key ][] = $t_name;
+            }
+        }
+
+        if ( empty( $opt_to_names ) ) {
+            return $dates_map;
+        }
+
+        $opt_keys     = array_keys( $opt_to_names );
+        $placeholders = implode( ', ', array_fill( 0, count( $opt_keys ), '%s' ) );
+        $rows         = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name IN ({$placeholders})",
+                $opt_keys
+            )
+        );
+
+        if ( is_array( $rows ) ) {
+            foreach ( $rows as $row ) {
+                $o_name = isset( $row->option_name ) ? (string) $row->option_name : '';
+                $o_val  = isset( $row->option_value ) ? trim( (string) $row->option_value ) : '';
+                if ( $o_val !== '' && isset( $opt_to_names[ $o_name ] ) ) {
+                    foreach ( $opt_to_names[ $o_name ] as $matched_t_name ) {
+                        $dates_map[ $matched_t_name ] = $o_val;
+                    }
+                }
+            }
+        }
+
+        return $dates_map;
     }
 }
