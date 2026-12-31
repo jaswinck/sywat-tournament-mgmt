@@ -3,9 +3,9 @@
  * Sub-Module: Financial Accounting & Invoice Views
  * Path: includes/accounting/accounting-views.php
  * Description: Pure presentation renderers for the Host vs. TFAA Tournament Invoice modal (with embedded Base64 Zelle QR code and dynamic shop header metadata) and the Printable Roster & Financial Summary modal (with surname-sorted "LastName, FirstName" roster formatting and closed-line indicators). Delegates all option/asset reads to accounting-data.php and all split math to accounting-helpers.php.
- * Compliance: Pure View layer — zero direct $wpdb queries, zero get_option()/update_option(), zero get_user_meta()/get_userdata(), omitted closing PHP tag.
+ * Compliance: Pure View layer — zero direct $wpdb queries, zero get_option()/update_option(), zero get_user_meta()/get_userdata(), zero inline style attributes (scoped via sywat-tables.css), zero inline JS event handlers (delegated via sywat-modal-manager.js), omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 1.0.0
+ * Version: 1.1.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -14,6 +14,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // Printable Invoice Modal UI Renderer
 if ( ! function_exists( 'sywat_render_invoice_modal' ) ) {
+    /**
+     * Render the printable Host vs. TFAA Tournament Invoice inside #sywat_print_area.
+     *
+     * @param string $selected_tournament Active tournament name.
+     * @param array  $registrations       Tournament registration records.
+     * @return void
+     */
     function sywat_render_invoice_modal( $selected_tournament, $registrations ) {
         $all_tournament_regs = array_filter( $registrations, function( $r ) use ( $selected_tournament ) {
             return isset( $r['tournament'] ) && strcasecmp( $r['tournament'], $selected_tournament ) === 0;
@@ -29,41 +36,41 @@ if ( ! function_exists( 'sywat_render_invoice_modal' ) ) {
         $shop_name       = ! empty( $inv_ctx['shop_name'] ) ? $inv_ctx['shop_name'] : $selected_tournament;
         $shop_cont       = ! empty( $inv_ctx['shop_cont'] ) ? $inv_ctx['shop_cont'] : '—';
         $shop_email      = ! empty( $inv_ctx['shop_email'] ) ? $inv_ctx['shop_email'] : '—';
-        $shop_phone = ! empty( $shop_info['phone'] ) ? $shop_info['phone'] : '—';
+        $shop_phone      = ! empty( $inv_ctx['shop_phone'] ) ? $inv_ctx['shop_phone'] : '—';
 
         $zelle_qr_src = sywat_get_zelle_qr_base64();
         $fee_rows     = isset( $acct['fee_rows'] ) && is_array( $acct['fee_rows'] ) ? $acct['fee_rows'] : array();
         ?>
 
-        <div class="no-print" style="margin-bottom: 15px; display: flex; justify-content: flex-end;">
-            <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-print" onclick="window.print()">Print / Save Invoice PDF</button>
+        <div class="no-print sywat-print-toolbar-end">
+            <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-print" data-sywat-action="print-window">Print / Save Invoice PDF</button>
         </div>
 
         <div id="sywat_print_area">
-            <div class="invoice-box">
-                <div class="invoice-title">TFAA TOURNAMENT INVOICE</div>
-                <div class="invoice-subtitle">(Fill in all the Blue Shade Boxes)</div>
+            <div class="invoice-box sywat-invoice-box">
+                <div class="invoice-title sywat-invoice-title">TFAA TOURNAMENT INVOICE</div>
+                <div class="invoice-subtitle sywat-invoice-subtitle">(Fill in all the Blue Shade Boxes)</div>
 
-                <div class="sywat-table-responsive" style="margin-bottom: 15px;">
-                    <table class="invoice-header-table" style="margin-bottom: 0;">
-                        <tr><td class="invoice-header-label">SYWAT Tournament Date:</td><td class="invoice-header-val"><?php echo esc_html( $tourn_dates_str ); ?></td></tr>
-                        <tr><td class="invoice-header-label">Archery Shop/Club Name:</td><td class="invoice-header-val"><?php echo esc_html( $shop_name ); ?></td></tr>
-                        <tr><td class="invoice-header-label">Contact Name:</td><td class="invoice-header-val"><?php echo esc_html( $shop_cont ); ?></td></tr>
-                        <tr><td class="invoice-header-label">Email Address:</td><td class="invoice-header-val"><?php echo esc_html( $shop_email ); ?></td></tr>
-                        <tr><td class="invoice-header-label">Phone:</td><td class="invoice-header-val"><?php echo esc_html( $shop_phone ); ?></td></tr>
+                <div class="sywat-table-responsive sywat-invoice-table-wrap">
+                    <table class="invoice-header-table sywat-invoice-header-table">
+                        <tr><td class="invoice-header-label sywat-invoice-header-label">SYWAT Tournament Date:</td><td class="invoice-header-val sywat-invoice-header-val"><?php echo esc_html( $tourn_dates_str ); ?></td></tr>
+                        <tr><td class="invoice-header-label sywat-invoice-header-label">Archery Shop/Club Name:</td><td class="invoice-header-val sywat-invoice-header-val"><?php echo esc_html( $shop_name ); ?></td></tr>
+                        <tr><td class="invoice-header-label sywat-invoice-header-label">Contact Name:</td><td class="invoice-header-val sywat-invoice-header-val"><?php echo esc_html( $shop_cont ); ?></td></tr>
+                        <tr><td class="invoice-header-label sywat-invoice-header-label">Email Address:</td><td class="invoice-header-val sywat-invoice-header-val"><?php echo esc_html( $shop_email ); ?></td></tr>
+                        <tr><td class="invoice-header-label sywat-invoice-header-label">Phone:</td><td class="invoice-header-val sywat-invoice-header-val"><?php echo esc_html( $shop_phone ); ?></td></tr>
                     </table>
                 </div>
 
-                <div style="font-weight:bold; font-size:13px; margin-bottom:6px;">Registration Tournament Fees:</div>
+                <div class="sywat-invoice-section-label">Registration Tournament Fees:</div>
 
-                <div class="sywat-table-responsive" style="margin-bottom: 15px;">
-                    <table class="invoice-fee-table" style="margin-bottom: 0;">
+                <div class="sywat-table-responsive sywat-invoice-table-wrap">
+                    <table class="invoice-fee-table sywat-invoice-fee-table">
                         <thead>
                             <tr>
-                                <th style="width: 50%;">Fee Class</th>
-                                <th style="width: 15%; text-align: center;">#</th>
-                                <th style="width: 15%; text-align: right;">$</th>
-                                <th style="width: 20%; text-align: right;">Total</th>
+                                <th class="sywat-invoice-col-class">Fee Class</th>
+                                <th class="sywat-invoice-col-count">#</th>
+                                <th class="sywat-invoice-col-rate">$</th>
+                                <th class="sywat-invoice-col-total">Total</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -76,53 +83,53 @@ if ( ! function_exists( 'sywat_render_invoice_modal' ) ) {
                                 ?>
                                 <tr>
                                     <td><?php echo esc_html( $f_row['label'] ); ?></td>
-                                    <td class="blue-shade" style="text-align: center;"><?php echo intval( $f_row['count'] ); ?></td>
-                                    <td style="text-align: right;"><?php echo esc_html( $u_rate_disp ); ?></td>
-                                    <td class="blue-shade">$<?php echo number_format( floatval( $f_row['total'] ), 2 ); ?></td>
+                                    <td class="blue-shade sywat-blue-shade sywat-blue-shade-center"><?php echo intval( $f_row['count'] ); ?></td>
+                                    <td class="sywat-invoice-cell-right"><?php echo esc_html( $u_rate_disp ); ?></td>
+                                    <td class="blue-shade sywat-blue-shade">$<?php echo number_format( floatval( $f_row['total'] ), 2 ); ?></td>
                                 </tr>
                             <?php endforeach; ?>
                             <?php if ( ! empty( $acct['group_promo'] ) ) : ?>
                                 <tr>
-                                    <td>First-Time / Lapsed Shooter Promo <span style="font-size:10px; font-style:italic;">(Promotional Free Entry)</span></td>
-                                    <td class="blue-shade" style="text-align: center;"><?php echo intval( $acct['group_promo'] ); ?></td>
-                                    <td style="text-align: right;">$0</td>
-                                    <td class="blue-shade">$0.00</td>
+                                    <td>First-Time / Lapsed Shooter Promo <span class="sywat-invoice-note-inline">(Promotional Free Entry)</span></td>
+                                    <td class="blue-shade sywat-blue-shade sywat-blue-shade-center"><?php echo intval( $acct['group_promo'] ); ?></td>
+                                    <td class="sywat-invoice-cell-right">$0</td>
+                                    <td class="blue-shade sywat-blue-shade">$0.00</td>
                                 </tr>
                             <?php endif; ?>
                             <tr>
-                                <td>Field Governor <span style="font-size:10px; font-style:italic;">(1 free per weekend)</span></td>
-                                <td class="blue-shade" style="text-align: center;"><?php echo intval( $acct['group4_fg'] ); ?></td>
-                                <td style="text-align: right;">$0</td>
-                                <td class="blue-shade">$0.00</td>
+                                <td>Field Governor <span class="sywat-invoice-note-inline">(1 free per weekend)</span></td>
+                                <td class="blue-shade sywat-blue-shade sywat-blue-shade-center"><?php echo intval( $acct['group4_fg'] ); ?></td>
+                                <td class="sywat-invoice-cell-right">$0</td>
+                                <td class="blue-shade sywat-blue-shade">$0.00</td>
                             </tr>
                             <tr>
-                                <td colspan="3" style="font-weight: bold; text-align: right;">TOTAL SYWAT FEES</td>
-                                <td class="blue-shade">$<?php echo number_format( $acct['total_sywat_fees'], 2 ); ?></td>
+                                <td colspan="3" class="sywat-invoice-total-label">TOTAL SYWAT FEES</td>
+                                <td class="blue-shade sywat-blue-shade">$<?php echo number_format( $acct['total_sywat_fees'], 2 ); ?></td>
                             </tr>
                             <tr>
-                                <td colspan="3" style="font-weight: bold; text-align: right;">Host Retains 50%</td>
-                                <td class="blue-shade">$<?php echo number_format( $acct['host_retains'], 2 ); ?></td>
+                                <td colspan="3" class="sywat-invoice-total-label">Host Retains 50%</td>
+                                <td class="blue-shade sywat-blue-shade">$<?php echo number_format( $acct['host_retains'], 2 ); ?></td>
                             </tr>
                             <tr>
-                                <td colspan="3" style="font-weight: bold; text-align: right;">TFAA to be Paid 50%</td>
-                                <td class="blue-shade">$<?php echo number_format( $acct['tfaa_to_pay'], 2 ); ?></td>
+                                <td colspan="3" class="sywat-invoice-total-label">TFAA to be Paid 50%</td>
+                                <td class="blue-shade sywat-blue-shade">$<?php echo number_format( $acct['tfaa_to_pay'], 2 ); ?></td>
                             </tr>
                         </tbody>
                     </table>
                 </div>
 
-                <div class="invoice-footer">
+                <div class="invoice-footer sywat-invoice-footer">
                     <p>Please remit TFAA Payment via Check or Zelle and a copy of this Invoice within 7 days to:</p>
-                    <p class="invoice-footer-bold">Texas Field Archery Association<br>C/O Anna Hanson<br>722 Cannon Ball Dr.<br>Spring TX 77380<br>Email: anna.hanson@resolute-tx.com</p>
-                    <p style="margin-top: 8px;">Send Money with Zelle®, Tag: <strong style="color:#1e3a8a;">tfaachecking</strong></p>
-                    
-                    <div style="margin-top: 10px; text-align: center;">
+                    <p class="invoice-footer-bold sywat-invoice-footer-bold">Texas Field Archery Association<br>C/O Anna Hanson<br>722 Cannon Ball Dr.<br>Spring TX 77380<br>Email: anna.hanson@resolute-tx.com</p>
+                    <p class="sywat-invoice-zelle-line">Send Money with Zelle&reg;, Tag: <strong class="sywat-invoice-zelle-tag">tfaachecking</strong></p>
+
+                    <div class="sywat-invoice-qr-wrap">
                         <?php if ( ! empty( $zelle_qr_src ) ) : ?>
-                            <img src="<?php echo $zelle_qr_src; ?>" alt="Zelle QR Code" style="width: 130px; height: auto; display: inline-block; margin: 0 auto; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
+                            <img src="<?php echo esc_attr( $zelle_qr_src ); ?>" alt="Zelle QR Code" class="sywat-invoice-qr-img">
                         <?php endif; ?>
                     </div>
-                    
-                    <p style="font-weight: bold; font-size: 13px; margin-top: 10px;">Thank You for Hosting!</p>
+
+                    <p class="sywat-invoice-thanks">Thank You for Hosting!</p>
                 </div>
             </div>
         </div>
@@ -132,6 +139,16 @@ if ( ! function_exists( 'sywat_render_invoice_modal' ) ) {
 
 // Printable Roster Modal UI Renderer
 if ( ! function_exists( 'sywat_render_print_modal' ) ) {
+    /**
+     * Render the printable Tournament Roster & Financial Summary inside #sywat_print_area.
+     *
+     * @param string $selected_tournament Active tournament name.
+     * @param array  $available_lines     Configured shooting lines map.
+     * @param array  $registrations       Tournament registration records.
+     * @param string $filter_line_idx     Selected line index or 'all'.
+     * @param bool   $is_specific_line    True when filtered to a single shooting line.
+     * @return void
+     */
     function sywat_render_print_modal( $selected_tournament, $available_lines, $registrations, $filter_line_idx, $is_specific_line ) {
         $all_tourn_regs = array_values( array_filter( $registrations, function( $reg ) use ( $selected_tournament ) {
             return isset( $reg['tournament'] ) && strcasecmp( $reg['tournament'], $selected_tournament ) === 0;
@@ -173,14 +190,14 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
             : array();
         ?>
 
-        <div class="no-print" style="margin-bottom: 15px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px;">
-            <form method="get" action="" style="display: flex; gap: 12px; align-items: center; margin: 0; flex-wrap: wrap;">
+        <div class="no-print sywat-print-toolbar-split">
+            <form method="get" action="" class="sywat-print-filter-form">
                 <input type="hidden" name="tab" value="manage">
                 <input type="hidden" name="view_tournament" value="<?php echo esc_attr( $selected_tournament ); ?>">
                 <input type="hidden" name="modal_action" value="print">
-                <div class="sywat-field-group" style="min-width: 220px; width: auto;">
+                <div class="sywat-field-group sywat-print-filter-field">
                     <label for="filter_line_idx_print">Filter Roster by Line</label>
-                    <select name="filter_line_idx" id="filter_line_idx_print" onchange="this.form.submit()">
+                    <select name="filter_line_idx" id="filter_line_idx_print" data-sywat-action="submit-parent-form">
                         <option value="all" <?php selected( $filter_line_idx, 'all' ); ?>>Entire Weekend (All Lines)</option>
                         <?php foreach ( $available_lines as $idx => $line ) : ?>
                             <option value="<?php echo esc_attr( $idx ); ?>" <?php selected( (string) $filter_line_idx, (string) $idx ); ?>><?php echo esc_html( isset( $line['name'] ) ? $line['name'] : 'Line ' . ( (int) $idx + 1 ) ); ?></option>
@@ -188,49 +205,49 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                     </select>
                 </div>
             </form>
-            <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-print" onclick="window.print()">Print / Save PDF</button>
+            <button type="button" class="sywat-btn sywat-btn-primary sywat-btn-icon-print" data-sywat-action="print-window">Print / Save PDF</button>
         </div>
 
         <div id="sywat_print_area">
-            <div style="margin-bottom: 12px; border-bottom: 2px solid #1d2327; padding-bottom: 8px;">
-                <h2 style="margin: 0; font-size: 18px; color: #1d2327;">TFAA SYWAT Tournament Roster</h2>
-                <div style="font-size: 12px; color: #475569; font-weight: 600; margin-top: 4px;">
+            <div class="sywat-print-roster-header">
+                <h2 class="sywat-print-roster-title">TFAA SYWAT Tournament Roster</h2>
+                <div class="sywat-print-roster-meta">
                     Tournament: <?php echo esc_html( $selected_tournament ); ?> | Line: <?php echo ( $is_specific_line && isset( $available_lines[ $filter_line_idx ] ) ) ? esc_html( $available_lines[ $filter_line_idx ]['name'] ) : 'Entire Weekend'; ?> | Total Roster Archers: <?php echo intval( $acct['total_archers'] ); ?>
                 </div>
 
-                <div style="margin-top: 8px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 4px; padding: 6px 10px; font-size: 11px; color: #0f172a;">
-                    <strong>📊 ACCOUNTING & FINANCIAL SUMMARY:</strong><br>
-                    • <strong>Cub / Youth / YA:</strong> <?php echo intval( $acct['group1_youth'] ); ?> Paid Transactions<br>
-                    • <strong>Adult / Senior / SS / MS:</strong> <?php echo intval( $acct['group2_adult'] ); ?> Paid Transactions<br>
-                    • <strong>Family Category:</strong> <?php echo intval( $acct['group3_families'] ); ?> Unique Paid Families (<?php echo intval( $acct['family_archers'] ); ?> Checked-In Archers)<br>
+                <div class="sywat-print-summary-box">
+                    <strong>ACCOUNTING &amp; FINANCIAL SUMMARY:</strong><br>
+                    &bull; <strong>Cub / Youth / YA:</strong> <?php echo intval( $acct['group1_youth'] ); ?> Paid Transactions<br>
+                    &bull; <strong>Adult / Senior / SS / MS:</strong> <?php echo intval( $acct['group2_adult'] ); ?> Paid Transactions<br>
+                    &bull; <strong>Family Category:</strong> <?php echo intval( $acct['group3_families'] ); ?> Unique Paid Families (<?php echo intval( $acct['family_archers'] ); ?> Checked-In Archers)<br>
                     <?php if ( ! empty( $acct['group_promo'] ) ) : ?>
-                        • <strong>First-Time / Lapsed Promo:</strong> <?php echo intval( $acct['group_promo'] ); ?> Transactions (Free)<br>
+                        &bull; <strong>First-Time / Lapsed Promo:</strong> <?php echo intval( $acct['group_promo'] ); ?> Transactions (Free)<br>
                     <?php endif; ?>
-                    • <strong>Field Governor:</strong> <?php echo intval( $acct['group4_fg'] ); ?> Transactions (Free)<br>
-                    • <strong>Waitlist:</strong> <?php echo intval( $acct['group6_waitlist'] ); ?> Archers (Pending Line Slot)<br>
-                    • <strong>No Show:</strong> <?php echo intval( $acct['group5_noshow'] ); ?> Archers (Unchecked Pre-Reg)<br>
-                    <div style="margin-top: 3px; border-top: 1px dashed #94a3b8; padding-top: 3px; font-weight: bold; color: #1e3a8a;">
+                    &bull; <strong>Field Governor:</strong> <?php echo intval( $acct['group4_fg'] ); ?> Transactions (Free)<br>
+                    &bull; <strong>Waitlist:</strong> <?php echo intval( $acct['group6_waitlist'] ); ?> Archers (Pending Line Slot)<br>
+                    &bull; <strong>No Show:</strong> <?php echo intval( $acct['group5_noshow'] ); ?> Archers (Unchecked Pre-Reg)<br>
+                    <div class="sywat-print-summary-totals">
                         Total Processed Transactions: <?php echo intval( $acct['total_transactions'] ); ?> &nbsp;|&nbsp; Checked-In Archers: <?php echo intval( $acct['total_checked_in'] ); ?> / <?php echo intval( $acct['total_archers'] ); ?> Total Roster
                     </div>
                 </div>
             </div>
 
             <?php if ( empty( $filtered_registrations ) && ! $is_specific_line ) : ?>
-                <p style="color: #646970; font-style: italic;">No archer records available for this filter.</p>
+                <p class="sywat-print-empty-msg">No archer records available for this filter.</p>
             <?php else : ?>
                 <div class="sywat-table-responsive">
-                    <table class="sywat-table" style="width: 100%; border-collapse: collapse;">
+                    <table class="sywat-table sywat-print-roster-table">
                         <thead>
                             <tr>
-                                <th style="width: 3%;">#</th>
-                                <th style="width: 20%;">Name</th>
-                                <th style="width: 12%;">Line</th>
-                                <th style="width: 15%;">Division</th>
-                                <th style="width: 6%;">Gender</th>
-                                <th style="width: 18%;">Style</th>
-                                <th style="width: 14%;">Rate</th>
-                                <th style="width: 6%; text-align: center;">Score</th>
-                                <th style="width: 6%; text-align: center;">X Count</th>
+                                <th class="sywat-print-col-num">#</th>
+                                <th class="sywat-print-col-name">Name</th>
+                                <th class="sywat-print-col-line">Line</th>
+                                <th class="sywat-print-col-div">Division</th>
+                                <th class="sywat-print-col-gen">Gender</th>
+                                <th class="sywat-print-col-style">Style</th>
+                                <th class="sywat-print-col-rate">Rate</th>
+                                <th class="sywat-print-col-score">Score</th>
+                                <th class="sywat-print-col-score">X Count</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -267,7 +284,7 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                                         $division_disp = 'A | S | SS | MS<br>C | Y | YA | PRO';
                                         $gender_disp   = 'M | F';
                                         $style_disp    = 'FS | FSL | BB | FLS-R | BHFS | MBH | TRAD | BBR | BBC | LB | GENESIS';
-                                        $paid_cat      = '<span style="color:#d97706; font-weight:bold;">🕒 Waitlist</span>';
+                                        $paid_cat      = '<span class="sywat-print-status-waitlist">Waitlist</span>';
                                         $print_score   = '—';
                                         $print_x       = '—';
                                     } elseif ( $is_no_show ) {
@@ -291,9 +308,9 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                                             || stripos( $raw_paid_val, 'Promo' ) === 0;
 
                                         if ( $due_amt > 0 ) {
-                                            $paid_cat = '<span style="color:#dc3545;">DUE: $' . number_format( $due_amt, 2 ) . '</span>';
+                                            $paid_cat = '<span class="sywat-print-status-due">DUE: $' . number_format( $due_amt, 2 ) . '</span>';
                                         } elseif ( $is_promo_free ) {
-                                            $paid_cat = '<span style="color:#047857;">Promo ($0.00)</span>';
+                                            $paid_cat = '<span class="sywat-print-status-promo">Promo ($0.00)</span>';
                                         } else {
                                             $paid_cat = ! empty( $raw_paid_val ) ? esc_html( $raw_paid_val ) : 'Youth / Adult / Fam';
                                             if ( strcasecmp( $raw_paid_val, 'Family' ) === 0 ) {
@@ -304,7 +321,7 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                                                     $is_youth = ( stripos( $division_disp, 'Cub' ) !== false || stripos( $division_disp, 'Youth' ) !== false || stripos( $division_disp, 'Young Adult' ) !== false );
                                                     $paid_cat = $is_youth ? 'Youth' : 'Adult';
                                                 } elseif ( $fam_id_str ) {
-                                                    $paid_cat .= '<br><span style="font-size:7px; color:#646970; word-break:break-all; font-weight:normal;">(' . esc_html( $fam_id_str ) . ')</span>';
+                                                    $paid_cat .= '<br><span class="sywat-print-family-id">(' . esc_html( $fam_id_str ) . ')</span>';
                                                 }
                                             }
                                         }
@@ -317,7 +334,7 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
 
                                         $due_amt = isset( $reg['balance_due'] ) ? floatval( $reg['balance_due'] ) : 0;
                                         if ( $due_amt > 0 ) {
-                                            $paid_cat = '<span style="color:#dc3545;">DUE: $' . number_format( $due_amt, 2 ) . '</span>';
+                                            $paid_cat = '<span class="sywat-print-status-due">DUE: $' . number_format( $due_amt, 2 ) . '</span>';
                                         } else {
                                             $paid_cat = ! empty( $reg['paid'] ) ? esc_html( $reg['paid'] ) : 'Youth / Adult / Fam';
                                         }
@@ -328,16 +345,16 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                                     <td>
                                         <strong><?php echo esc_html( $disp_archer_name ); ?></strong>
                                         <?php if ( $round_label !== '' ) : ?>
-                                            <br><span style="font-size:8px; color:#1e3a8a; font-weight:600;">(<?php echo esc_html( $round_label ); ?>)</span>
+                                            <br><span class="sywat-print-round-sublabel">(<?php echo esc_html( $round_label ); ?>)</span>
                                         <?php endif; ?>
                                     </td>
-                                    <td style="font-size: 9px;"><?php echo esc_html( $reg_line_name ); ?></td>
-                                    <td style="font-size: 9px; line-height: 1.1; white-space: nowrap;"><?php echo $division_disp; ?></td>
-                                    <td style="font-size: 9px;"><?php echo $gender_disp; ?></td>
-                                    <td style="font-size: 9px; line-height: 1.1;"><?php echo $style_disp; ?></td>
-                                    <td class="paid-col" style="font-size: 9px; line-height: 1.1;"><strong><?php echo $paid_cat; ?></strong></td>
-                                    <td style="border-bottom: 1px solid #1d2327; text-align: center; font-weight: bold;"><?php echo $print_score; ?></td>
-                                    <td style="border-bottom: 1px solid #1d2327; text-align: center; font-weight: bold;"><?php echo $print_x; ?></td>
+                                    <td class="sywat-print-cell-sm"><?php echo esc_html( $reg_line_name ); ?></td>
+                                    <td class="sywat-print-cell-tight-nowrap"><?php echo $division_disp; ?></td>
+                                    <td class="sywat-print-cell-sm"><?php echo $gender_disp; ?></td>
+                                    <td class="sywat-print-cell-tight"><?php echo $style_disp; ?></td>
+                                    <td class="paid-col sywat-print-cell-tight"><strong><?php echo $paid_cat; ?></strong></td>
+                                    <td class="sywat-print-score-line"><?php echo $print_score; ?></td>
+                                    <td class="sywat-print-score-line"><?php echo $print_x; ?></td>
                                 </tr>
                             <?php endforeach; ?>
 
@@ -346,13 +363,13 @@ if ( ! function_exists( 'sywat_render_print_modal' ) ) {
                                     <tr>
                                         <td><strong><?php echo $num++; ?></strong></td>
                                         <td></td>
-                                        <td style="font-size: 9px;"><?php echo esc_html( $available_lines[ $filter_line_idx ]['name'] ); ?></td>
-                                        <td style="font-size: 8px; line-height: 1.1;">A | S | SS | MS<br>C | Y | YA | PRO</td>
-                                        <td style="font-size: 9px;">M | F</td>
-                                        <td style="font-size: 8px; line-height: 1.1;">FS | FSL | BB | FLS-R | BHFS | MBH | TRAD | BBR | BBC | LB | GENESIS</td>
-                                        <td class="paid-col"><strong>YOUTH | ADULT | FAMILY</strong></td>
-                                        <td style="border-bottom: 1px solid #1d2327; text-align: center;"></td>
-                                        <td style="border-bottom: 1px solid #1d2327; text-align: center;"></td>
+                                        <td class="sywat-print-cell-sm"><?php echo esc_html( $available_lines[ $filter_line_idx ]['name'] ); ?></td>
+                                        <td class="sywat-print-cell-xs">A | S | SS | MS<br>C | Y | YA | PRO</td>
+                                        <td class="sywat-print-cell-sm">M | F</td>
+                                        <td class="sywat-print-cell-xs">FS | FSL | BB | FLS-R | BHFS | MBH | TRAD | BBR | BBC | LB | GENESIS</td>
+                                        <td class="paid-col sywat-print-cell-tight"><strong>YOUTH | ADULT | FAMILY</strong></td>
+                                        <td class="sywat-print-score-line"></td>
+                                        <td class="sywat-print-score-line"></td>
                                     </tr>
                                 <?php }
                             } ?>
