@@ -3,9 +3,9 @@
  * Sub-Module: Public Tournament Results View
  * Path: includes/results/results-tournaments.php
  * Description: Pure presentation view for the season-scoped public tournament directory and single-tournament category leaderboards. Includes an inline Season selector in the directory header bar (defaulting to the active season while preserving season selection across directory, detail, and standings views), delegates host/location resolution to results-helpers.php (zero hardcoded shop names), URL-encodes tournament query parameters (preserving "&" in tournament titles), renders 1-day scoreboards as well as multi-day (Day 1 / Day 2 / Day 3 + Total) State Championship scoreboards and conditional Inside-Out ("I/Os") tie-breaker columns, formats and tie-sorts archers as "LastName, FirstName" with dual-format live search indexing, preserves incomplete "[INC]" rounds in their primary division/style with "[INC]" displayed next to the archer's name (while stripping tags in the Quick Edit modal), routes explicit Guest entries, gates in-page Quick Edit via sywat_can_quick_edit_results() with atomic InnoDB registration store persistence and accurate stale_write optimistic concurrency checking (expected_version) for operational tournaments, and wires the staff Quick Edit modal strictly to database-configured Age Divisions and Shooting Styles.
- * Compliance: Pure View layer — zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, zero embedded <script> blocks (delegated to assets/js/sywat-results.js via data-sywat-action), zero inline JS handlers, zero POST handlers or DB/option writes (delegated to includes/results/results-actions.php), class-based visibility toggling, omitted closing PHP tag.
+ * Compliance: Pure View layer — zero $wpdb/get_option()/update_option()/get_user_meta() calls (all data reads delegated to includes/results/results-data.php with set-based bulk date lookup), zero hardcoded shop/division/style lists, zero inline style attributes, zero element.style.* mutations, zero embedded <script> blocks (delegated to assets/js/sywat-results.js via data-sywat-action), zero inline JS handlers, zero POST handlers, class-based visibility toggling, omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 7.5.0
+ * Version: 7.6.0
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -32,10 +32,9 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                 : ( ! empty( $seasons ) ? (string) key( $seasons ) : '' );
         }
 
-        $all_tournaments = get_option( 'sywat_tournaments_list', array() );
-        if ( ! is_array( $all_tournaments ) ) {
-            $all_tournaments = array();
-        }
+        $all_tournaments = function_exists( 'sywat_results_get_tournaments_list' )
+            ? sywat_results_get_tournaments_list()
+            : array();
 
         $tournaments = array();
         if ( $selected_season_slug !== '' && ! empty( $seasons ) ) {
@@ -142,13 +141,18 @@ if ( ! function_exists( 'sywat_render_public_tournament_directory' ) ) {
                             </tr>
                         </thead>
                         <tbody>
+                            <?php
+                                $fallback_dates_map = function_exists( 'sywat_results_get_dates_map' )
+                                    ? sywat_results_get_dates_map( array_keys( $tournaments ) )
+                                    : array();
+                            ?>
                             <?php foreach ( $tournaments as $t_name => $t_data ) : ?>
                                 <?php
                                     $s_date     = ( is_array( $t_data ) && isset( $t_data['start_date'] ) ) ? $t_data['start_date'] : '';
                                     $e_date     = ( is_array( $t_data ) && isset( $t_data['end_date'] ) ) ? $t_data['end_date'] : '';
                                     $disp_dates = function_exists( 'sywat_format_tournament_dates' ) ? sywat_format_tournament_dates( $s_date, $e_date ) : '';
                                     if ( empty( $disp_dates ) ) {
-                                        $disp_dates = get_option( 'sywat_dates_' . sanitize_title( $t_name ), '—' );
+                                        $disp_dates = isset( $fallback_dates_map[ $t_name ] ) ? $fallback_dates_map[ $t_name ] : '—';
                                     }
 
                                     $t_shop_name = isset( $resolved_locations[ $t_name ] ) ? $resolved_locations[ $t_name ] : '';
@@ -222,7 +226,9 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
         $tournament_name = trim( html_entity_decode( (string) $tournament_name, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 
         // Resolve canonical tournament title if passed with URL/entity variations
-        $all_tournaments = get_option( 'sywat_tournaments_list', array() );
+        $all_tournaments = function_exists( 'sywat_results_get_tournaments_list' )
+            ? sywat_results_get_tournaments_list()
+            : array();
         if ( is_array( $all_tournaments ) && ! isset( $all_tournaments[ $tournament_name ] ) ) {
             $target_slug = sanitize_title( $tournament_name );
             foreach ( $all_tournaments as $cand_name => $cand_data ) {
@@ -684,7 +690,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
             <div id="sywat_results_edit_modal" class="sywat-modal-backdrop">
                 <div class="sywat-modal-content sywat-modal-sm">
                     <div class="sywat-modal-header">
-                        <h3>✏️ Quick Edit Archer Record</h3>
+                        <h3>Quick Edit Archer Record</h3>
                         <button type="button" class="sywat-modal-close" data-sywat-action="results-close-edit-modal">&times;</button>
                     </div>
                     <form method="post">
@@ -744,7 +750,7 @@ if ( ! function_exists( 'sywat_render_public_tournament_results' ) ) {
                             </div>
                         </div>
 
-                        <div class="sywat-modal-footer">
+                        <div class="sywat-modal-footer sywat-modal-form-actions">
                             <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="results-close-edit-modal">Cancel</button>
                             <button type="submit" class="sywat-btn sywat-btn-success">Save Changes</button>
                         </div>
