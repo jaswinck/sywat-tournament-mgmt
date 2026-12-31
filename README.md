@@ -28,19 +28,19 @@ An enterprise-grade, multi-tenant, theme-neutral WordPress plugin built for the 
 ## 📂 Sub-System Architecture & Module Reference
 
 ### 1. Core Plugin Loader & Integration Layer (`/` & `includes/core/`)
-- **`sywat-archery-manager.php` (v7.9.2)** — Master WordPress plugin entry point. Initializes constants (`SYWAT_PLUGIN_DIR`, `SYWAT_PLUGIN_URL`, `SYWAT_PLUGIN_VERSION = 7.9.2`, `SYWAT_ENABLE_HISTORY_IMPORTER`), registers activation hooks (`sywat_register_custom_roles()`, `sywat_reg_store_activate()`), and bootstraps all modular sub-systems in dependency order.
+- **`sywat-archery-manager.php` (v7.9.4)** — Master WordPress plugin entry point. Initializes constants (`SYWAT_PLUGIN_DIR`, `SYWAT_PLUGIN_URL`, `SYWAT_PLUGIN_VERSION = 7.9.4`, `SYWAT_ENABLE_HISTORY_IMPORTER`), registers activation hooks (`sywat_register_custom_roles()`, `sywat_reg_store_activate()`), and bootstraps all modular sub-systems in dependency order.
 - **`includes/core/class-sywat-permissions.php`** — Central roles, capabilities, and board position synchronization engine (`sywat_can_manage_tournaments()`, `sywat_can_edit_scores()`, `sywat_can_access_desk()`, `sywat_can_create_members()`, `sywat_can_manage_board()`, `sywat_can_manage_shops()`).
 - **`includes/core/class-sywat-frontend.php`** — Central theme-neutral integration layer handling shortcode page detection (`sywat_shortcode_tags()`), conditional CSS/JS enqueueing (never site-wide or in `wp-admin`), optimizer opt-out attributes, Divi Visual Builder placeholders, `sywat_page_url()` routing, and *Settings > SYWAT Display* Layout mode.
 
 ### 2. Assets & Styling (`assets/`)
-- **`assets/css/sywat-core.css` (v7.7.0)** — Central `:root` design tokens (`--sywat-*: var(--tfaa-*, <default>)`), scoped input rules (`:is(.sywat-wrap, .sywat-app, .sywat-scope, .sywat-modal-backdrop)`), card containers (`.sywat-card`), card-docked tab tracks (`.sywat-nav-tabs`), spacing utilities, and alert banners.
-- **`assets/css/sywat-tables.css` (v7.7.3)** — Responsive table layout engine (`.sywat-table-responsive`, `.sywat-table`), column width modifiers, multi-line intake matrix rules (`#sywat_archer_intake_table`) with full-width stacked mobile card `<select>` layouts at `390px`, isolated action wrappers, and vertical action stacks.
+- **`assets/css/sywat-core.css` (v7.7.2)** — Central `:root` design tokens (`--sywat-*: var(--tfaa-*, <default>)`), scoped input rules (`:is(.sywat-wrap, .sywat-app, .sywat-scope, .sywat-modal-backdrop)`), card containers (`.sywat-card`), card-docked tab tracks (`.sywat-nav-tabs`), spacing utilities, and alert banners.
+- **`assets/css/sywat-tables.css` (v7.8.0)** — Responsive table layout engine (`.sywat-table-responsive`, `.sywat-table`), column width modifiers, multi-line intake matrix rules (`#sywat_archer_intake_table`) with full-width stacked mobile card `<select>` layouts at `390px`, isolated action wrappers, and vertical action stacks.
 - **`assets/css/sywat-modals.css` (v6.9.3)** — Tokenized modal stacking variables (`--sywat-z-modal*`), modal backdrops, dialog dimensions (`.sywat-modal-sm` through `.sywat-modal-xl`), scrollable bodies, pinned headers/footers, and right-aligned `.sywat-modal-form-actions` for both `.sywat-modal-body` and `.sywat-card` forms.
 - **`assets/css/sywat-buttons.css` (v6.8.4)** — Themeable action buttons (`.sywat-btn`, `.sywat-btn-primary`, `.sywat-btn-secondary`, `.sywat-btn-success`, `.sywat-btn-danger`, `.sywat-btn-warning`), icon pseudo-elements, and status pills.
 - **`assets/css/sywat-toolbar.css` (v7.1.2)** — Sticky authentication header bar (`.sywat-auth-bar`), card header toolbars (`.sywat-card-header-bar`), table control headers (`.sywat-table-header-bar`), search input groups, and TFAA sync pills.
 - **`assets/css/sywat-public.css` (v1.3.0)** — Public leaderboard displays, monthly schedule calendar grid, division cards (`.sywat-div-gen-card`), and participation stat banners.
 - **`assets/js/`** — Vanilla JS, jQuery-free, optimizer-safe client controllers (`window.SYWAT.<module>` + delegated `data-sywat-action` listeners):
-  - `sywat-modal-manager.js`: Relocates top-level `.sywat-modal-backdrop` elements to `<body>` (escaping Divi transforms/fixed headers), manages dialog ARIA roles, focus trapping, Escape-to-close, scroll lock, and print isolation.
+  - `sywat-modal-manager.js` (v1.1.0): Relocates top-level `.sywat-modal-backdrop` elements to `<body>` (escaping Divi transforms/fixed headers), manages dialog ARIA roles, focus trapping, Escape-to-close, scroll lock, delegated `print-window` / `submit-parent-form` modal actions, and print isolation.
   - `sywat-nav.js`: Responsive top navigation bar dropdowns and mobile drawer/tab-bar toggles.
   - `sywat-checkin.js`, `sywat-checkin-ajax.js`, `sywat-checkin-matcher.js`, `sywat-checkin-rules.js`: Modular Check-In Desk controller, AJAX row updates/delta sync, 18-month historical shooter matching & multi-style pills, and family/balance rules.
   - `sywat-registration.js` (v7.5.5): Multi-archer dynamic row insertion, per-archer multi-line checkbox matrix, 3-tier Category / Rate selection, unified Member Directory + 18-Month TFAA autocomplete, automatic blank-row pruning on submit, dirty-guarded `clearIntakeForm()` reset, `#sywat_import_modal` controller, and live group balance / Family Cap calculation.
@@ -50,7 +50,8 @@ An enterprise-grade, multi-tenant, theme-neutral WordPress plugin built for the 
   - `sywat-members.js` & `sywat-tfaa-reconcile.js`: Household/board modals, chunked AJAX import/purge progress streams, live autocomplete filtering, and TFAA reconciliation modal.
   - `sywat-scores.js`: Batch score entry, offline draft caching, and background AJAX auto-save.
   - `sywat-tournaments.js`: Tournament line template repeaters, season modal handlers, and async TFAA sync progress tracking.
-  - `sywat-shops.js`: Shop location editing tabs, contact/line repeaters, and CSV/Excel import file preview handlers.
+  - `sywat-shops.js` (v6.12.0): Shop location editing tabs, contact/line repeaters, `#sywat_add_shop_modal` / `#sywat_import_shops_modal` controllers, and CSV/Excel import file preview handlers (strictly namespaced under `window.SYWAT.shops`).
+  - `sywat-results.js` (v1.1.0): Live Tournament Directory, Single-Tournament Leaderboard, and Season Standings filters plus zero-reload AJAX Staff Quick Edit (`wp_ajax_sywat_results_quick_edit`) with live tie-aware re-ranking.
   - `sywat-roles.js`: Roles & Permissions Manager matrix UI interactions.
   - `sywat-pricing.js`: Pricing profiles, round format overrides, and promotional rule controls.
   - `sywat-shooting-styles.js`: Shooting Styles & Divisions configuration UI controls.
