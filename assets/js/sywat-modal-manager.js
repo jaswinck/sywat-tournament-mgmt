@@ -1,6 +1,7 @@
 /**
  * SYWAT Archery - Modal Manager
  * Path: assets/js/sywat-modal-manager.js
+ * Version: 1.1.0
  *
  * Makes the existing .sywat-modal-backdrop modals behave correctly under any
  * theme without changing how the modules open or close them (they still add or
@@ -209,6 +210,24 @@
         var t = e.target && e.target.closest ? e.target.closest('button, a') : null;
         if (t && !t.closest('.sywat-modal-backdrop')) lastOpener = t;
     }, true);
+
+    // Shared delegated triggers for printable modals and line-filter form submits (Zero Inline onclick/onchange)
+    document.addEventListener('click', function (e) {
+        var target = e.target && e.target.closest ? e.target.closest('[data-sywat-action="print-window"]') : null;
+        if (!target) return;
+        e.preventDefault();
+        if (typeof window.print === 'function') {
+            window.print();
+        }
+    });
+
+    document.addEventListener('change', function (e) {
+        var target = e.target && e.target.closest ? e.target.closest('[data-sywat-action="submit-parent-form"]') : null;
+        if (!target) return;
+        if (target.form && typeof target.form.submit === 'function') {
+            target.form.submit();
+        }
+    });
 
     function start() {
         sync();
