@@ -5,7 +5,7 @@
  * Description: High-density visual renderers for Member Directory, Board Management, Single-Dashboard Household Roster, and Self-Service Member Household Profile Portal formatted as "LastName, FirstName" with dual-format live search indexing ("Last, First" and "First Last") while preserving canonical "FirstName LastName" storage and modal inputs. Includes Roles Manager capability-gated batch import, reconciliation, household transfer/linking, and reset triggers, custom role directory inclusion, active/expired/unassigned status filters and statistics counters, Head of Household swapping, flat multi-account type archer directory table loop (Heads, Dependents, and Unassigned Archers), role sub-text and active board position label rendering under archer names, robust multi-key user resolution (WP User ID, NFAA ID, System ID), clean View Household navigation routing to the master household dashboard, aligned Board Management table view, hierarchy-sorted board table rendering, and 2-column CSS grid aligned household summary footer.
  * Compliance: Zero inline style attributes. Zero embedded form clutter. Styling driven by centralized SYWAT CSS classes. Delegates statistical metrics calculation engines to members-data.php and status evaluations/sorting to members-helpers.php. Omitted closing PHP tag.
  * Author: SYWAT Archery
- * Version: 8.4.0
+ * Version: 8.4.1
  */
 
 if ( ! defined( 'ABSPATH' ) ) exit;
@@ -460,7 +460,7 @@ if ( ! function_exists( 'sywat_render_members_portal' ) ) {
                             <div class="sywat-header-inline-controls">
                                 <?php if ( $can_import_reset ): ?>
                                     <?php if ( function_exists( 'sywat_render_tfaa_reconcile_modal' ) ): ?>
-                                        <a href="?tab=members&subtab=directory&reconcile_tfaa=1" class="sywat-btn sywat-btn-secondary">🧬 Reconcile TFAA Data</a>
+                                        <a href="?tab=members&subtab=directory&reconcile_tfaa=1" class="sywat-btn sywat-btn-secondary">Match TFAA Member Info</a>
                                     <?php endif; ?>
                                     <button type="button" class="sywat-btn sywat-btn-secondary" data-sywat-action="members-open-import">📥 Import Members</button>
                                     <button type="button" class="sywat-btn sywat-btn-danger" data-sywat-action="members-open-purge">🗑️ Reset Members</button>
